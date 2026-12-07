@@ -1,5 +1,6 @@
 mod commands;
 mod tasks;
+mod updater;
 
 use commands::AppState;
 
@@ -13,6 +14,7 @@ pub fn run() {
         .init();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             commands::scan_environment,
@@ -37,6 +39,10 @@ pub fn run() {
             commands::upgrade_packages,
             commands::get_manager_installer_options,
             commands::install_node_manager,
+            commands::get_app_version,
+            commands::check_app_update,
+            commands::install_app_update,
+            commands::restart_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -25,6 +25,7 @@ pub enum TaskKind {
     MigratePackages,
     UpgradePackages,
     CheckUpdates,
+    UpdateApp,
 }
 
 #[allow(dead_code)]

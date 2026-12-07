@@ -7,7 +7,9 @@ import {
   Loader2,
   Package,
   RefreshCw,
+  RotateCw,
   Settings,
+  Sparkles,
   Wrench,
 } from "lucide-react";
 import clsx from "clsx";
@@ -35,6 +37,12 @@ export function Sidebar() {
   const setInstallManagerModalOpen = useAppStore(
     (s) => s.setInstallManagerModalOpen,
   );
+  const appVersion = useAppStore((s) => s.appVersion);
+  const appUpdate = useAppStore((s) => s.appUpdate);
+  const checkingAppUpdate = useAppStore((s) => s.checkingAppUpdate);
+  const checkAppUpdate = useAppStore((s) => s.checkAppUpdate);
+  const setAppUpdateModalOpen = useAppStore((s) => s.setAppUpdateModalOpen);
+  const restartForAppUpdate = useAppStore((s) => s.restartForAppUpdate);
 
   const hasNoManager =
     overview !== null &&
@@ -179,21 +187,62 @@ export function Sidebar() {
         })}
       </nav>
 
-      {/* Discovered providers summary footer */}
-      <div className="px-4 py-3 border-t border-slate-200/70 dark:border-slate-800/80">
-        <div className="flex flex-wrap gap-1.5">
-          {overview?.providers.map((p) => (
-            <span
-              key={p.id}
-              title={`${p.displayName} (${p.versionCount} 个版本)\n${p.rootDir}`}
-              className={clsx(
-                "text-[10px] px-1.5 py-0.5 rounded border font-medium",
-                providerBadgeStyle(p.kind),
-              )}
+      {/* Discovered providers summary & app update footer */}
+      <div className="px-4 py-3 border-t border-slate-200/70 dark:border-slate-800/80 space-y-2.5">
+        {overview && overview.providers.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {overview.providers.map((p) => (
+              <span
+                key={p.id}
+                title={`${p.displayName} (${p.versionCount} 个版本)\n${p.rootDir}`}
+                className={clsx(
+                  "text-[10px] px-1.5 py-0.5 rounded border font-medium",
+                  providerBadgeStyle(p.kind),
+                )}
+              >
+                {p.displayName} ({p.versionCount})
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
+            {appVersion ? `v${appVersion}` : "v0.1.2"}
+          </span>
+          {appUpdate?.readyToRestart ? (
+            <button
+              type="button"
+              onClick={() => void restartForAppUpdate()}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
             >
-              {p.displayName} ({p.versionCount})
-            </span>
-          ))}
+              <RotateCw className="w-3 h-3" />
+              重启更新
+            </button>
+          ) : appUpdate?.hasUpdate ? (
+            <button
+              type="button"
+              onClick={() => setAppUpdateModalOpen(true)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors"
+            >
+              <Sparkles className="w-3 h-3" />
+              新版本 v{appUpdate.latestVersion}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={checkingAppUpdate}
+              onClick={() => void checkAppUpdate(false)}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+            >
+              {checkingAppUpdate ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3 h-3" />
+              )}
+              {checkingAppUpdate ? "检查中" : "检查更新"}
+            </button>
+          )}
         </div>
       </div>
     </aside>

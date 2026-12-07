@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag name (e.g. v0.1.0)"
+        description: "Release tag name (e.g. v0.1.2)"
         required: true
-        default: "v0.1.0"
+        default: "v0.1.2"
 
 permissions:
   contents: write
@@ -21,33 +21,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: macOS Apple Silicon (.dmg)
+          - label: macOS Apple Silicon (.dmg + updater)
             os: macos-latest
             rust_target: aarch64-apple-darwin
-            bundles: dmg
-            artifact_name: macos-arm64-dmg
-            artifact_glob: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            bundles: app,dmg
+            platform_key: darwin-aarch64
+            arch_suffix: aarch64
+            artifact_name: updater-darwin-aarch64
 
-          - label: macOS Intel (.dmg)
+          - label: macOS Intel (.dmg + updater)
             os: macos-latest
             rust_target: x86_64-apple-darwin
-            bundles: dmg
-            artifact_name: macos-x64-dmg
-            artifact_glob: target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
+            bundles: app,dmg
+            platform_key: darwin-x86_64
+            arch_suffix: x64
+            artifact_name: updater-darwin-x86_64
 
-          - label: Windows x64 (.exe)
+          - label: Windows x64 (.exe + updater)
             os: windows-latest
             rust_target: x86_64-pc-windows-msvc
             bundles: nsis
-            artifact_name: windows-x64-exe
-            artifact_glob: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            platform_key: windows-x86_64
+            arch_suffix: x64
+            artifact_name: updater-windows-x86_64
 
-          - label: Linux x64 (.deb)
+          - label: Linux x64 (.deb + .AppImage + updater)
             os: ubuntu-22.04
             rust_target: x86_64-unknown-linux-gnu
-            bundles: deb
-            artifact_name: linux-x64-deb
-            artifact_glob: target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
+            bundles: deb,appimage
+            platform_key: linux-x86_64
+            arch_suffix: amd64
+            artifact_name: updater-linux-x86_64
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -84,14 +88,48 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build installer (${{ matrix.bundles }})
-        run: npm run tauri build -- --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
+      - name: Build installer and signed updater artifacts (${{ matrix.bundles }})
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          NO_STRIP: true
+        run: npm run tauri build -- --ci --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.release.conf.json
 
-      - name: Upload built installer artifact
+      - name: Stage installers and updater payloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          BUNDLE_DIR="target/${{ matrix.rust_target }}/release/bundle"
+          mkdir -p release-staging
+
+          if [[ "${{ matrix.platform_key }}" == darwin-* ]]; then
+            for f in "$BUNDLE_DIR"/dmg/*.dmg; do
+              cp "$f" release-staging/
+            done
+            for f in "$BUNDLE_DIR"/macos/*.app.tar.gz; do
+              cp "$f" "release-staging/npm-manager_${{ matrix.arch_suffix }}.app.tar.gz"
+            done
+            for f in "$BUNDLE_DIR"/macos/*.app.tar.gz.sig; do
+              cp "$f" "release-staging/npm-manager_${{ matrix.arch_suffix }}.app.tar.gz.sig"
+            done
+          elif [[ "${{ matrix.platform_key }}" == windows-* ]]; then
+            for f in "$BUNDLE_DIR"/nsis/*.exe "$BUNDLE_DIR"/nsis/*.exe.sig; do
+              cp "$f" release-staging/
+            done
+          elif [[ "${{ matrix.platform_key }}" == linux-* ]]; then
+            for f in "$BUNDLE_DIR"/deb/*.deb "$BUNDLE_DIR"/deb/*.deb.sig "$BUNDLE_DIR"/appimage/*.AppImage "$BUNDLE_DIR"/appimage/*.AppImage.sig; do
+              cp "$f" release-staging/
+            done
+          fi
+
+          ls -lh release-staging
+
+      - name: Upload built artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: ${{ matrix.artifact_glob }}
+          path: release-staging/*
           if-no-files-found: error
 
   publish-release:
@@ -99,14 +137,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - name: Download all platform installers
+      - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
-          merge-multiple: true
-
-      - name: List release assets
-        run: ls -lh release-assets
+          merge-multiple: false
 
       - name: Determine release tag
         id: tag
@@ -118,13 +153,97 @@ jobs:
             echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Create GitHub Release and upload installers
+      - name: Assemble release assets and generate latest.json
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.name }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-upload
+          python3 - <<'PY'
+          import datetime
+          import glob
+          import json
+          import os
+          import shutil
+          import urllib.parse
+
+          tag = os.environ["RELEASE_TAG"]
+          version = tag.lstrip("vV")
+          repo = os.environ["GITHUB_REPO"]
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+
+          platforms = {}
+          platform_specs = [
+              ("darwin-aarch64", "release-assets/updater-darwin-aarch64", "*.app.tar.gz.sig"),
+              ("darwin-x86_64", "release-assets/updater-darwin-x86_64", "*.app.tar.gz.sig"),
+              ("windows-x86_64", "release-assets/updater-windows-x86_64", "*.exe.sig"),
+              ("linux-x86_64", "release-assets/updater-linux-x86_64", "*.AppImage.sig"),
+          ]
+
+          # Copy all release files into flat release-upload/
+          for root, _, files in os.walk("release-assets"):
+              for fname in files:
+                  src = os.path.join(root, fname)
+                  dst = os.path.join("release-upload", fname)
+                  shutil.copy2(src, dst)
+
+          for plat_key, folder, sig_glob in platform_specs:
+              matches = sorted(glob.glob(os.path.join(folder, sig_glob)))
+              if not matches:
+                  raise SystemExit(f"Missing updater signature for {plat_key} ({folder}/{sig_glob})")
+              sig_path = matches[0]
+              payload_name = os.path.basename(sig_path)[:-4]  # strip .sig
+              if not os.path.isfile(os.path.join("release-upload", payload_name)):
+                  raise SystemExit(f"Missing updater payload {payload_name} for {plat_key}")
+              with open(sig_path, "r", encoding="utf-8") as fh:
+                  signature = fh.read().strip()
+              platforms[plat_key] = {
+                  "signature": signature,
+                  "url": f"{base_url}/{urllib.parse.quote(payload_name)}",
+              }
+
+          # Optional linux deb updater entry if .deb.sig was generated
+          deb_sigs = sorted(glob.glob("release-assets/updater-linux-x86_64/*.deb.sig"))
+          if deb_sigs:
+              sig_path = deb_sigs[0]
+              payload_name = os.path.basename(sig_path)[:-4]
+              with open(sig_path, "r", encoding="utf-8") as fh:
+                  signature = fh.read().strip()
+              platforms["linux-x86_64-deb"] = {
+                  "signature": signature,
+                  "url": f"{base_url}/{urllib.parse.quote(payload_name)}",
+              }
+
+          manifest = {
+              "version": version,
+              "notes": f"Node & npm Manager {tag} 已发布，支持应用内签名校验一键热更新，重启软件即可生效。",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": platforms,
+          }
+
+          manifest_path = os.path.join("release-upload", "latest.json")
+          with open(manifest_path, "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, indent=2, ensure_ascii=False)
+              fh.write("\n")
+
+          print("Generated latest.json:")
+          print(json.dumps(manifest, indent=2, ensure_ascii=False))
+          PY
+          ls -lh release-upload
+
+      - name: Create GitHub Release and upload installers and updater manifest
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           name: "Node & npm Manager ${{ steps.tag.outputs.name }}"
           generate_release_notes: true
           files: |
-            release-assets/*.dmg
-            release-assets/*.exe
-            release-assets/*.deb
+            release-upload/*.dmg
+            release-upload/*.exe
+            release-upload/*.deb
+            release-upload/*.AppImage
+            release-upload/*.app.tar.gz
+            release-upload/*.sig
+            release-upload/latest.json

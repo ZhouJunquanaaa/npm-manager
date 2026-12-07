@@ -264,7 +264,7 @@ export function VersionsPage() {
             {totalUserPackages}
           </p>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-            不含内置 npm / corepack
+            不含内置受保护的 npm
           </p>
         </div>
 

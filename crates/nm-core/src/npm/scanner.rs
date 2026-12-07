@@ -21,7 +21,7 @@ enum BinField {
 }
 
 pub fn is_builtin_package(name: &str) -> bool {
-    matches!(name, "npm" | "corepack")
+    name == "npm"
 }
 
 pub fn scan_node_modules(node_modules_dir: &Path) -> Vec<NpmPackage> {

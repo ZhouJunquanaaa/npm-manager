@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
+  Download,
   FolderSearch,
   Loader2,
   RefreshCw,
+  RotateCw,
   Save,
+  Sparkles,
   Wrench,
 } from "lucide-react";
 import clsx from "clsx";
@@ -29,6 +32,16 @@ export function SettingsPage() {
   const tasks = useAppStore((s) => s.tasks);
   const setInstallManagerModalOpen = useAppStore(
     (s) => s.setInstallManagerModalOpen,
+  );
+  const appVersion = useAppStore((s) => s.appVersion);
+  const appUpdate = useAppStore((s) => s.appUpdate);
+  const checkingAppUpdate = useAppStore((s) => s.checkingAppUpdate);
+  const checkAppUpdate = useAppStore((s) => s.checkAppUpdate);
+  const setAppUpdateModalOpen = useAppStore((s) => s.setAppUpdateModalOpen);
+  const restartForAppUpdate = useAppStore((s) => s.restartForAppUpdate);
+
+  const runningAppUpdate = tasks.find(
+    (t) => t.kind === "updateApp" && t.status === "running",
   );
 
   const hasNoManager =
@@ -288,6 +301,96 @@ export function SettingsPage() {
             />
           </div>
         </div>
+      </section>
+
+      {/* Software update */}
+      <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              软件版本与热更新
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              当前版本{" "}
+              <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                v{appVersion ?? "0.1.2"}
+              </span>
+              {" · "}
+              检测到新版本后将静默下载并签名校验，重启应用即可直接生效
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {appUpdate?.readyToRestart ? (
+              <button
+                type="button"
+                onClick={() => void restartForAppUpdate()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                立即重启生效 (v{appUpdate.latestVersion})
+              </button>
+            ) : appUpdate?.hasUpdate ? (
+              <button
+                type="button"
+                onClick={() => setAppUpdateModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
+              >
+                {runningAppUpdate ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                {runningAppUpdate
+                  ? "查看热更新进度"
+                  : `热更新至 v${appUpdate.latestVersion}`}
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              disabled={checkingAppUpdate || Boolean(runningAppUpdate)}
+              onClick={() => void checkAppUpdate(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+            >
+              {checkingAppUpdate ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              {checkingAppUpdate ? "正在检查..." : "检查软件更新"}
+            </button>
+          </div>
+        </div>
+
+        {runningAppUpdate?.progress && (
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300">
+              <span>{runningAppUpdate.progress.label}</span>
+              <span className="font-mono">
+                {Math.round(
+                  (runningAppUpdate.progress.completed /
+                    Math.max(1, runningAppUpdate.progress.total)) *
+                    100,
+                )}
+                %
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{
+                  width: `${Math.round(
+                    (runningAppUpdate.progress.completed /
+                      Math.max(1, runningAppUpdate.progress.total)) *
+                      100,
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Diagnostics */}

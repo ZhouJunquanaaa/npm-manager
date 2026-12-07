@@ -620,7 +620,7 @@ export function PackagesPage() {
                             <td className="py-3 pl-3 pr-4 align-top text-right">
                               {pkg.isBuiltin ? (
                                 <span
-                                  title="内置包受保护，不可直接删除"
+                                  title="内置 npm 受保护，不可直接删除"
                                   className="text-[11px] text-slate-400"
                                 >
                                   受保护

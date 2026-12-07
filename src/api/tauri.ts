@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppConfig,
+  AppUpdateInfo,
   EnvironmentOverview,
   ErrorPayload,
   ManagerInstallerKind,
@@ -135,6 +136,14 @@ export const api = {
 
   installNodeManager: (manager: ManagerInstallerKind) =>
     invoke<TaskSummary>("install_node_manager", { manager }),
+
+  getAppVersion: () => invoke<string>("get_app_version"),
+
+  checkAppUpdate: () => invoke<AppUpdateInfo>("check_app_update"),
+
+  installAppUpdate: () => invoke<TaskSummary>("install_app_update"),
+
+  restartApp: () => invoke<void>("restart_app"),
 
   listenTaskEvents: (handler: (event: TaskEvent) => void): Promise<UnlistenFn> =>
     listen<TaskEvent>("task:event", (ev) => handler(ev.payload)),

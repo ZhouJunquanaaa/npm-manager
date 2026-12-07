@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api, parseError } from "../api/tauri";
 import type {
   AppConfig,
+  AppUpdateInfo,
   EnvironmentOverview,
   MirrorStatusOverview,
   NpmPackage,
@@ -42,6 +43,12 @@ interface AppStoreState {
   activeTaskId: string | null;
   drawerOpen: boolean;
   installManagerModalOpen: boolean;
+  appVersion: string | null;
+  appUpdate: AppUpdateInfo | null;
+  checkingAppUpdate: boolean;
+  appUpdateError: string | null;
+  appUpdateModalOpen: boolean;
+  appUpdateBannerDismissed: boolean;
   migrationPrefill: { sourceId?: string; targetId?: string } | null;
   toasts: ToastItem[];
 
@@ -50,6 +57,8 @@ interface AppStoreState {
   setSelectedVersionId: (versionId: string | null) => void;
   setDrawerOpen: (open: boolean) => void;
   setInstallManagerModalOpen: (open: boolean) => void;
+  setAppUpdateModalOpen: (open: boolean) => void;
+  dismissAppUpdateBanner: () => void;
   setActiveTaskId: (taskId: string | null) => void;
   clearCompletedTasks: () => void;
   openPackagesForVersion: (versionId: string) => void;
@@ -67,6 +76,9 @@ interface AppStoreState {
   loadDiskSize: (versionId: string) => Promise<number | null>;
   loadRemoteReleases: (forceRefresh?: boolean, mirror?: string) => Promise<void>;
   saveConfig: (config: AppConfig) => Promise<void>;
+  checkAppUpdate: (silent?: boolean) => Promise<void>;
+  startAppHotUpdate: () => Promise<void>;
+  restartForAppUpdate: () => Promise<void>;
   handleTaskEvent: (event: TaskEvent) => void;
 }
 
@@ -104,6 +116,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   activeTaskId: null,
   drawerOpen: false,
   installManagerModalOpen: false,
+  appVersion: null,
+  appUpdate: null,
+  checkingAppUpdate: false,
+  appUpdateError: null,
+  appUpdateModalOpen: false,
+  appUpdateBannerDismissed: false,
   migrationPrefill: null,
   toasts: [],
 
@@ -112,6 +130,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setSelectedVersionId: (versionId) => set({ selectedVersionId: versionId }),
   setDrawerOpen: (open) => set({ drawerOpen: open }),
   setInstallManagerModalOpen: (open) => set({ installManagerModalOpen: open }),
+  setAppUpdateModalOpen: (open) => set({ appUpdateModalOpen: open }),
+  dismissAppUpdateBanner: () => set({ appUpdateBannerDismissed: true }),
   setActiveTaskId: (taskId) => set({ activeTaskId: taskId }),
 
   clearCompletedTasks: () =>
@@ -151,13 +171,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   initApp: async () => {
     try {
-      const cfg = await api.getConfig();
-      set({ config: cfg });
+      const [cfg, version] = await Promise.all([
+        api.getConfig().catch(() => null),
+        api.getAppVersion().catch(() => null),
+      ]);
+      if (cfg) set({ config: cfg });
+      if (version) set({ appVersion: version });
     } catch {
       // ignore fallback to default
     }
     await get().refreshEnvironment(true);
     void get().loadMirrorStatus();
+    void get().checkAppUpdate(true);
   },
 
   refreshEnvironment: async (force = true) => {
@@ -315,12 +340,84 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  checkAppUpdate: async (silent = false) => {
+    if (get().checkingAppUpdate) return;
+    set({ checkingAppUpdate: true, appUpdateError: null });
+    try {
+      const info = await api.checkAppUpdate();
+      set({
+        appVersion: info.currentVersion,
+        appUpdate: info,
+        checkingAppUpdate: false,
+        appUpdateBannerDismissed: info.hasUpdate
+          ? false
+          : get().appUpdateBannerDismissed,
+      });
+      if (!silent) {
+        if (info.hasUpdate) {
+          set({ appUpdateModalOpen: true });
+        } else {
+          get().pushToast({
+            kind: "success",
+            title: `当前已是最新版本 (v${info.currentVersion})`,
+          });
+        }
+      }
+    } catch (err) {
+      const parsed = parseError(err);
+      set({
+        checkingAppUpdate: false,
+        appUpdateError: silent ? null : parsed.message,
+      });
+      if (!silent) {
+        get().pushToast({
+          kind: "error",
+          title: "检查软件更新失败",
+          detail: parsed.message,
+        });
+      }
+    }
+  },
+
+  startAppHotUpdate: async () => {
+    set({ appUpdateError: null });
+    try {
+      await api.installAppUpdate();
+    } catch (err) {
+      const parsed = parseError(err);
+      set({ appUpdateError: parsed.message });
+      get().pushToast({
+        kind: "error",
+        title: parsed.message,
+        detail: parsed.hint,
+      });
+    }
+  },
+
+  restartForAppUpdate: async () => {
+    try {
+      await api.restartApp();
+    } catch (err) {
+      const parsed = parseError(err);
+      get().pushToast({
+        kind: "error",
+        title: "重启应用失败",
+        detail: parsed.message,
+      });
+    }
+  },
+
   handleTaskEvent: (event) => {
     switch (event.type) {
       case "started": {
         set((s) => {
+          const shouldOpenDrawer =
+            event.task.kind !== "updateApp" || !s.appUpdateModalOpen;
           if (s.tasks.some((t) => t.id === event.task.id)) {
-            return { activeTaskId: event.task.id, drawerOpen: true };
+            return {
+              activeTaskId: event.task.id,
+              drawerOpen: shouldOpenDrawer ? true : s.drawerOpen,
+            };
           }
           const record: TaskRecord = {
             ...event.task,
@@ -335,7 +432,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           return {
             tasks: [record, ...s.tasks.slice(0, 29)],
             activeTaskId: record.id,
-            drawerOpen: true,
+            drawerOpen: shouldOpenDrawer ? true : s.drawerOpen,
           };
         });
         break;
@@ -478,11 +575,28 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               ? "检查更新完成"
               : finishedTask?.kind === "installManager"
                 ? "版本管理器安装完成"
-                : "任务完成",
+                : finishedTask?.kind === "updateApp"
+                  ? "热更新已就绪"
+                  : "任务完成",
           detail: event.message,
         });
 
-        if (finishedTask?.kind === "installManager") {
+        if (finishedTask?.kind === "updateApp") {
+          set((s) => ({
+            appUpdate: s.appUpdate
+              ? { ...s.appUpdate, hasUpdate: true, readyToRestart: true }
+              : {
+                  currentVersion: s.appVersion ?? "",
+                  hasUpdate: true,
+                  latestVersion: null,
+                  notes: null,
+                  pubDate: null,
+                  readyToRestart: true,
+                },
+            appUpdateModalOpen: true,
+            appUpdateBannerDismissed: false,
+          }));
+        } else if (finishedTask?.kind === "installManager") {
           set({ installManagerModalOpen: false });
           void get().refreshEnvironment(true);
           void get().loadMirrorStatus();
@@ -511,6 +625,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           upgradingKeys: {},
           checkingUpdatesFor:
             failedTask?.kind === "checkUpdates" ? null : s.checkingUpdatesFor,
+          appUpdateError:
+            failedTask?.kind === "updateApp"
+              ? event.error.message
+              : s.appUpdateError,
           tasks: s.tasks.map((t) =>
             t.id === event.taskId
               ? {
@@ -526,7 +644,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           title: event.error.message,
           detail: event.error.hint,
         });
-        if (failedTask?.kind !== "checkUpdates") {
+        if (
+          failedTask?.kind !== "checkUpdates" &&
+          failedTask?.kind !== "updateApp"
+        ) {
           void get().refreshEnvironment(true);
         }
         break;

@@ -171,7 +171,17 @@ export type TaskKind =
   | "uninstallPackages"
   | "migratePackages"
   | "upgradePackages"
-  | "checkUpdates";
+  | "checkUpdates"
+  | "updateApp";
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  hasUpdate: boolean;
+  latestVersion: string | null;
+  notes: string | null;
+  pubDate: string | null;
+  readyToRestart: boolean;
+}
 
 export type ManagerInstallerKind = "fnm" | "nvm" | "brew";
 

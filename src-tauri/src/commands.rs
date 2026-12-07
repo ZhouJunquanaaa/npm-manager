@@ -1,4 +1,5 @@
 use crate::tasks::{TaskKind, TaskManager, TaskSummary};
+use crate::updater::{self, AppUpdateInfo, AppUpdaterState};
 use nm_core::manager_installer;
 use nm_core::mirrors;
 use nm_core::npm::{executor, migrator, scanner, updates};
@@ -20,6 +21,7 @@ pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub env_cache: Arc<RwLock<Option<(EnvContext, EnvironmentOverview)>>>,
     pub tasks: TaskManager,
+    pub updater: AppUpdaterState,
 }
 
 impl AppState {
@@ -30,6 +32,7 @@ impl AppState {
             config: Arc::new(RwLock::new(cfg)),
             env_cache: Arc::new(RwLock::new(None)),
             tasks: TaskManager::default(),
+            updater: AppUpdaterState::default(),
         }
     }
 
@@ -1065,4 +1068,65 @@ pub async fn install_node_manager(
     });
 
     Ok(summary)
+}
+
+#[tauri::command]
+pub fn get_app_version() -> String {
+    updater::current_app_version()
+}
+
+#[tauri::command]
+pub async fn check_app_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> std::result::Result<AppUpdateInfo, ErrorPayload> {
+    let (ctx, _) = state.resolve_overview(false).await;
+    updater::check_app_update(&app, &ctx, &state.updater)
+        .await
+        .map_err(to_err)
+}
+
+#[tauri::command]
+pub async fn install_app_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> std::result::Result<TaskSummary, ErrorPayload> {
+    let (ctx, _) = state.resolve_overview(false).await;
+    let target_label = {
+        let guard = state.updater.pending_update.lock().await;
+        guard
+            .as_ref()
+            .map(|u| format!("热更新应用至 v{}", u.version))
+            .unwrap_or_else(|| "下载并热更新应用程序".to_string())
+    };
+
+    let handle = state
+        .tasks
+        .begin(
+            app.clone(),
+            TaskKind::UpdateApp,
+            target_label,
+            None,
+            vec!["app-update".to_string()],
+        )
+        .await
+        .map_err(to_err)?;
+    let summary = handle.summary.clone();
+    let updater_state = state.updater.clone();
+
+    tokio::spawn(async move {
+        let result =
+            updater::download_and_install_update(&app, &ctx, &updater_state, &handle).await;
+        match result {
+            Ok(msg) => handle.finish_ok(msg, None).await,
+            Err(err) => handle.finish_err(err).await,
+        }
+    });
+
+    Ok(summary)
+}
+
+#[tauri::command]
+pub fn restart_app(app: AppHandle) {
+    app.restart();
 }

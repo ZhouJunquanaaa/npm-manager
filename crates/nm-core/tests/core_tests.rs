@@ -607,13 +607,22 @@ fn test_migration_copy_and_move_safety_guards() {
         "typescript"
     ));
 
-    // Move mode never removes built-in npm/corepack or when source == target
+    // Move mode never removes built-in npm or when source == target,
+    // while non-npm packages like corepack are not protected and can be managed/moved freely
     assert!(!should_remove_source_package(
         MigrationMode::Move,
         v20,
         v22,
         "npm"
     ));
+    assert!(should_remove_source_package(
+        MigrationMode::Move,
+        v20,
+        v22,
+        "corepack"
+    ));
+    assert!(!nm_core::npm::scanner::is_builtin_package("corepack"));
+    assert!(nm_core::npm::scanner::is_builtin_package("npm"));
     assert!(!should_remove_source_package(
         MigrationMode::Move,
         v20,

@@ -2049,7 +2049,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nm-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2069,7 +2069,7 @@ dependencies = [
 
 [[package]]
 name = "npm-manager-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "nm-core",

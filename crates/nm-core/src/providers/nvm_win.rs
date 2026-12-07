@@ -175,7 +175,11 @@ impl NvmWindowsProvider {
         if let Some(local) = ctx.var("LOCALAPPDATA") {
             dirs.push(PathBuf::from(local).join("nvm"));
         }
+        if let Some(progdata) = ctx.var("ProgramData") {
+            dirs.push(PathBuf::from(progdata).join("nvm"));
+        }
         dirs.push(PathBuf::from(r"C:\nvm"));
+        dirs.push(PathBuf::from(r"C:\nvm4w"));
         dirs.push(PathBuf::from(r"C:\Program Files\nvm"));
         dirs
     }

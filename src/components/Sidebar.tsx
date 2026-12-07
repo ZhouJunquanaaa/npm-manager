@@ -4,9 +4,11 @@ import {
   Globe,
   HardDrive,
   Hexagon,
+  Loader2,
   Package,
   RefreshCw,
   Settings,
+  Wrench,
 } from "lucide-react";
 import clsx from "clsx";
 import { useAppStore } from "../store/useAppStore";
@@ -29,6 +31,18 @@ export function Sidebar() {
   const scanning = useAppStore((s) => s.scanning);
   const refreshEnvironment = useAppStore((s) => s.refreshEnvironment);
   const updatesByVersion = useAppStore((s) => s.updatesByVersion);
+  const tasks = useAppStore((s) => s.tasks);
+  const setInstallManagerModalOpen = useAppStore(
+    (s) => s.setInstallManagerModalOpen,
+  );
+
+  const hasNoManager =
+    overview !== null &&
+    overview.providers.length === 0 &&
+    overview.versions.length === 0;
+  const installingManager = tasks.some(
+    (t) => t.kind === "installManager" && t.status === "running",
+  );
 
   const totalOutdated = Object.values(updatesByVersion).reduce(
     (sum, verMap) =>
@@ -97,9 +111,26 @@ export function Sidebar() {
               </p>
             </div>
           ) : (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {scanning ? "扫描中..." : "未探测到管理器"}
-            </p>
+            <div className="space-y-2">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {scanning ? "扫描中..." : "未探测到管理器"}
+              </p>
+              {!scanning && hasNoManager && (
+                <button
+                  type="button"
+                  disabled={installingManager}
+                  onClick={() => setInstallManagerModalOpen(true)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors disabled:opacity-60"
+                >
+                  {installingManager ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Wrench className="w-3 h-3" />
+                  )}
+                  {installingManager ? "安装中..." : "一键安装管理器"}
+                </button>
+              )}
+            </div>
           )}
           {overview?.activeNodeVersion && (
             <div className="mt-2 pt-2 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between text-[11px]">

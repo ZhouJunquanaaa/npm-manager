@@ -35,6 +35,8 @@ pub fn run() {
             commands::probe_mirrors,
             commands::check_package_updates,
             commands::upgrade_packages,
+            commands::get_manager_installer_options,
+            commands::install_node_manager,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

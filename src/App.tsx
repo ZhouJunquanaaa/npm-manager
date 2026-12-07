@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { api } from "./api/tauri";
+import { InstallManagerModal } from "./components/InstallManagerModal";
 import { Sidebar } from "./components/Sidebar";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { ToastContainer } from "./components/ToastContainer";
@@ -18,20 +19,28 @@ export function App() {
   const handleTaskEvent = useAppStore((s) => s.handleTaskEvent);
 
   useEffect(() => {
-    void initApp();
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
+    void initApp();
     void api
       .listenTaskEvents((event) => {
-        handleTaskEvent(event);
+        if (!cancelled) {
+          handleTaskEvent(event);
+        }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       })
       .catch(() => {
         // Running outside Tauri webview (e.g. plain browser preview)
       });
 
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, [initApp, handleTaskEvent]);
@@ -75,6 +84,7 @@ export function App() {
         <TaskDrawer />
       </div>
 
+      <InstallManagerModal />
       <ToastContainer />
     </div>
   );

@@ -43,6 +43,9 @@ pub enum NmError {
     #[error("JSON 解析错误: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("已存在 Node 环境/管理器，无法重复安装: {0}")]
+    ManagerAlreadyExists(String),
+
     #[error("并发冲突: {0}")]
     Busy(String),
 
@@ -112,6 +115,14 @@ impl From<&NmError> for ErrorPayload {
                 code: "NETWORK_ERROR".into(),
                 message: err.to_string(),
                 hint: Some("请检查网络连接，或在设置中切换至 npmmirror 国内镜像源。".into()),
+            },
+            NmError::ManagerAlreadyExists(_) => Self {
+                code: "MANAGER_ALREADY_EXISTS".into(),
+                message: err.to_string(),
+                hint: Some(
+                    "为避免多个包/版本管理器在 PATH 与环境变量中产生冲突，仅允许在未检测到任何 Node 环境时一键安装单个管理器。"
+                        .into(),
+                ),
             },
             NmError::Busy(_) => Self {
                 code: "BUSY".into(),

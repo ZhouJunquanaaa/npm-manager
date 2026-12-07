@@ -41,6 +41,7 @@ interface AppStoreState {
   tasks: TaskRecord[];
   activeTaskId: string | null;
   drawerOpen: boolean;
+  installManagerModalOpen: boolean;
   migrationPrefill: { sourceId?: string; targetId?: string } | null;
   toasts: ToastItem[];
 
@@ -48,6 +49,7 @@ interface AppStoreState {
   setSelectedProviderFilter: (filter: string) => void;
   setSelectedVersionId: (versionId: string | null) => void;
   setDrawerOpen: (open: boolean) => void;
+  setInstallManagerModalOpen: (open: boolean) => void;
   setActiveTaskId: (taskId: string | null) => void;
   clearCompletedTasks: () => void;
   openPackagesForVersion: (versionId: string) => void;
@@ -75,6 +77,7 @@ const DEFAULT_CONFIG: AppConfig = {
   customFnmDir: null,
   customBrewPrefix: null,
   defaultMigrationStrategy: "latest",
+  defaultMigrationMode: "copy",
   theme: "system",
 };
 
@@ -100,6 +103,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   tasks: [],
   activeTaskId: null,
   drawerOpen: false,
+  installManagerModalOpen: false,
   migrationPrefill: null,
   toasts: [],
 
@@ -107,6 +111,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setSelectedProviderFilter: (filter) => set({ selectedProviderFilter: filter }),
   setSelectedVersionId: (versionId) => set({ selectedVersionId: versionId }),
   setDrawerOpen: (open) => set({ drawerOpen: open }),
+  setInstallManagerModalOpen: (open) => set({ installManagerModalOpen: open }),
   setActiveTaskId: (taskId) => set({ activeTaskId: taskId }),
 
   clearCompletedTasks: () =>
@@ -213,78 +218,42 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   checkVersionUpdates: async (versionId) => {
-    set({ checkingUpdatesFor: versionId });
-    try {
-      const res = await api.checkPackageUpdates(
-        versionId,
-        get().config.npmRegistry,
-      );
-      const nextUpdates = { ...get().updatesByVersion };
-      for (const verRes of res.versions) {
-        const map: Record<string, PackageUpdateInfo> = {};
-        for (const item of verRes.packages) {
-          map[item.name] = item;
-        }
-        nextUpdates[verRes.versionId] = map;
-      }
-      set({
+    // Clear stale results (including previous red failure badges) for this version before re-checking
+    set((s) => {
+      const nextUpdates = { ...s.updatesByVersion };
+      delete nextUpdates[versionId];
+      return {
         updatesByVersion: nextUpdates,
-        lastUpdateCheckRegistry: res.registryUsed,
-        checkingUpdatesFor: null,
-      });
-      get().pushToast({
-        kind: res.totalOutdated > 0 ? "info" : "success",
-        title:
-          res.totalOutdated > 0
-            ? `发现 ${res.totalOutdated} 个全局包可升级`
-            : "所有全局包均为最新版本",
-        detail: `已检查 ${res.totalChecked} 个包（源：${res.registryUsed}）`,
-      });
+        checkingUpdatesFor: versionId,
+      };
+    });
+    try {
+      await api.checkPackageUpdates(versionId, get().config.npmRegistry);
     } catch (err) {
       const parsed = parseError(err);
       set({ checkingUpdatesFor: null });
       get().pushToast({
         kind: "error",
-        title: "检查更新失败",
+        title: "启动检查更新失败",
         detail: parsed.message,
       });
     }
   },
 
   checkAllUpdates: async () => {
-    set({ checkingUpdatesFor: "all" });
+    // Clear all stale results (including previous red failure badges) before full re-check
+    set({
+      updatesByVersion: {},
+      checkingUpdatesFor: "all",
+    });
     try {
-      const res = await api.checkPackageUpdates(null, get().config.npmRegistry);
-      const nextUpdates: Record<string, Record<string, PackageUpdateInfo>> = {};
-      for (const verRes of res.versions) {
-        const map: Record<string, PackageUpdateInfo> = {};
-        for (const item of verRes.packages) {
-          map[item.name] = item;
-        }
-        nextUpdates[verRes.versionId] = map;
-      }
-      set({
-        updatesByVersion: nextUpdates,
-        lastUpdateCheckRegistry: res.registryUsed,
-        checkingUpdatesFor: null,
-      });
-      const outdatedVersions = res.versions.filter(
-        (v) => v.outdatedCount > 0,
-      ).length;
-      get().pushToast({
-        kind: res.totalOutdated > 0 ? "info" : "success",
-        title:
-          res.totalOutdated > 0
-            ? `共发现 ${res.totalOutdated} 个包可升级（涉及 ${outdatedVersions} 个 Node 版本）`
-            : "所有 Node 版本的全局包均为最新版本",
-        detail: `已检查 ${res.versions.length} 个版本共 ${res.totalChecked} 个包`,
-      });
+      await api.checkPackageUpdates(null, get().config.npmRegistry);
     } catch (err) {
       const parsed = parseError(err);
       set({ checkingUpdatesFor: null });
       get().pushToast({
         kind: "error",
-        title: "全局检查更新失败",
+        title: "启动全局检查更新失败",
         detail: parsed.message,
       });
     }
@@ -349,21 +318,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   handleTaskEvent: (event) => {
     switch (event.type) {
       case "started": {
-        const record: TaskRecord = {
-          ...event.task,
-          logs: [],
-          progress: null,
-          migrationItems: {},
-          migrationReport: null,
-          upgradeReport: null,
-          resultMessage: null,
-          error: null,
-        };
-        set((s) => ({
-          tasks: [record, ...s.tasks.slice(0, 29)],
-          activeTaskId: record.id,
-          drawerOpen: true,
-        }));
+        set((s) => {
+          if (s.tasks.some((t) => t.id === event.task.id)) {
+            return { activeTaskId: event.task.id, drawerOpen: true };
+          }
+          const record: TaskRecord = {
+            ...event.task,
+            logs: [],
+            progress: null,
+            migrationItems: {},
+            migrationReport: null,
+            upgradeReport: null,
+            resultMessage: null,
+            error: null,
+          };
+          return {
+            tasks: [record, ...s.tasks.slice(0, 29)],
+            activeTaskId: record.id,
+            drawerOpen: true,
+          };
+        });
         break;
       }
 
@@ -405,10 +379,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
                       currentVersion: prev.latestVersion ?? prev.currentVersion,
                       hasUpdate: false,
                       updateKind: "upToDate",
+                      error: null,
                     },
                   };
                 }
               }
+            }
+          }
+
+          if (event.updateItem) {
+            for (const entry of event.updateItem.itemsByVersion) {
+              const prevVerMap = nextUpdates[entry.versionId] ?? {};
+              nextUpdates[entry.versionId] = {
+                ...prevVerMap,
+                [entry.info.name]: entry.info,
+              };
             }
           }
 
@@ -437,50 +422,95 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }
 
       case "completed": {
-        const targetVersionId = get().tasks.find(
-          (t) => t.id === event.taskId,
-        )?.targetVersionId;
+        const finishedTask = get().tasks.find((t) => t.id === event.taskId);
+        const targetVersionId = finishedTask?.targetVersionId;
         const upgradedVersionIds = new Set<string>();
         if (event.upgradeReport) {
           for (const item of event.upgradeReport.succeeded) {
             upgradedVersionIds.add(item.versionId);
           }
         }
-        set((s) => ({
-          upgradingKeys: {},
-          tasks: s.tasks.map((t) =>
-            t.id === event.taskId
-              ? {
-                  ...t,
-                  status: "completed",
-                  resultMessage: event.message,
-                  migrationReport: event.migrationReport,
-                  upgradeReport: event.upgradeReport,
-                }
-              : t,
-          ),
-        }));
+        set((s) => {
+          const nextUpdates = { ...s.updatesByVersion };
+          let nextRegistry = s.lastUpdateCheckRegistry;
+          let nextChecking = s.checkingUpdatesFor;
+
+          if (event.updateCheckResult) {
+            for (const verRes of event.updateCheckResult.versions) {
+              const freshMap: Record<string, PackageUpdateInfo> = {};
+              for (const item of verRes.packages) {
+                freshMap[item.name] = item;
+              }
+              // Full replacement guarantees any previously failed package that now succeeds has its error cleared
+              nextUpdates[verRes.versionId] = freshMap;
+            }
+            nextRegistry = event.updateCheckResult.registryUsed;
+            nextChecking = null;
+          } else if (finishedTask?.kind === "checkUpdates") {
+            nextChecking = null;
+          }
+
+          return {
+            upgradingKeys: {},
+            updatesByVersion: nextUpdates,
+            lastUpdateCheckRegistry: nextRegistry,
+            checkingUpdatesFor: nextChecking,
+            tasks: s.tasks.map((t) =>
+              t.id === event.taskId
+                ? {
+                    ...t,
+                    status: "completed",
+                    resultMessage: event.message,
+                    migrationReport: event.migrationReport,
+                    upgradeReport: event.upgradeReport,
+                  }
+                : t,
+            ),
+          };
+        });
         get().pushToast({
-          kind: "success",
-          title: "任务完成",
+          kind:
+            event.updateCheckResult && event.updateCheckResult.totalOutdated > 0
+              ? "info"
+              : "success",
+          title:
+            finishedTask?.kind === "checkUpdates"
+              ? "检查更新完成"
+              : finishedTask?.kind === "installManager"
+                ? "版本管理器安装完成"
+                : "任务完成",
           detail: event.message,
         });
-        void get().refreshEnvironment(true);
-        if (targetVersionId) {
-          void get().loadPackages(targetVersionId);
-        }
-        for (const vid of upgradedVersionIds) {
-          void get().loadPackages(vid);
-        }
-        if (get().remoteReleases.length > 0) {
-          void get().loadRemoteReleases(false);
+
+        if (finishedTask?.kind === "installManager") {
+          set({ installManagerModalOpen: false });
+          void get().refreshEnvironment(true);
+          void get().loadMirrorStatus();
+        } else if (finishedTask?.kind !== "checkUpdates") {
+          void get().refreshEnvironment(true);
+          if (targetVersionId) {
+            void get().loadPackages(targetVersionId);
+          }
+          if (event.migrationReport) {
+            void get().loadPackages(event.migrationReport.sourceVersionId);
+            void get().loadPackages(event.migrationReport.targetVersionId);
+          }
+          for (const vid of upgradedVersionIds) {
+            void get().loadPackages(vid);
+          }
+          if (get().remoteReleases.length > 0) {
+            void get().loadRemoteReleases(false);
+          }
         }
         break;
       }
 
       case "failed": {
+        const failedTask = get().tasks.find((t) => t.id === event.taskId);
         set((s) => ({
           upgradingKeys: {},
+          checkingUpdatesFor:
+            failedTask?.kind === "checkUpdates" ? null : s.checkingUpdatesFor,
           tasks: s.tasks.map((t) =>
             t.id === event.taskId
               ? {
@@ -496,13 +526,20 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           title: event.error.message,
           detail: event.error.hint,
         });
-        void get().refreshEnvironment(true);
+        if (failedTask?.kind !== "checkUpdates") {
+          void get().refreshEnvironment(true);
+        }
         break;
       }
 
       case "cancelled": {
+        const cancelledTask = get().tasks.find((t) => t.id === event.taskId);
         set((s) => ({
           upgradingKeys: {},
+          checkingUpdatesFor:
+            cancelledTask?.kind === "checkUpdates"
+              ? null
+              : s.checkingUpdatesFor,
           tasks: s.tasks.map((t) =>
             t.id === event.taskId ? { ...t, status: "cancelled" } : t,
           ),
@@ -511,7 +548,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           kind: "info",
           title: "任务已取消",
         });
-        void get().refreshEnvironment(true);
+        if (cancelledTask?.kind !== "checkUpdates") {
+          void get().refreshEnvironment(true);
+        }
         break;
       }
     }

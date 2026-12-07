@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  AllUpdatesCheckResult,
   AppConfig,
   EnvironmentOverview,
   ErrorPayload,
+  ManagerInstallerKind,
+  ManagerInstallerOption,
+  MigrationMode,
   MigrationPlan,
   MigrationRequest,
   MigrationVersionStrategy,
@@ -55,6 +57,7 @@ export const api = {
     mirror?: string | null;
     migrateFromVersionId?: string | null;
     migrationStrategy?: MigrationVersionStrategy | null;
+    migrationMode?: MigrationMode | null;
   }) =>
     invoke<TaskSummary>("install_node_version", {
       providerId: params.providerId,
@@ -62,6 +65,7 @@ export const api = {
       mirror: params.mirror ?? null,
       migrateFromVersionId: params.migrateFromVersionId ?? null,
       migrationStrategy: params.migrationStrategy ?? null,
+      migrationMode: params.migrationMode ?? null,
     }),
 
   uninstallNodeVersion: (versionId: string) =>
@@ -115,7 +119,7 @@ export const api = {
     invoke<MirrorLatencyResult[]>("probe_mirrors", { urls }),
 
   checkPackageUpdates: (versionId?: string | null, registry?: string | null) =>
-    invoke<AllUpdatesCheckResult>("check_package_updates", {
+    invoke<TaskSummary>("check_package_updates", {
       versionId: versionId ?? null,
       registry: registry ?? null,
     }),
@@ -125,6 +129,12 @@ export const api = {
       targets,
       registry: registry ?? null,
     }),
+
+  getManagerInstallerOptions: () =>
+    invoke<ManagerInstallerOption[]>("get_manager_installer_options"),
+
+  installNodeManager: (manager: ManagerInstallerKind) =>
+    invoke<TaskSummary>("install_node_manager", { manager }),
 
   listenTaskEvents: (handler: (event: TaskEvent) => void): Promise<UnlistenFn> =>
     listen<TaskEvent>("task:event", (ev) => handler(ev.payload)),

@@ -553,4 +553,201 @@ fn test_npm_update_classification_and_encoding() {
         classify_update("0.2.3-alpha.4", "0.2.3-alpha.5"),
         (true, UpdateKind::Prerelease)
     );
+
+    use nm_core::npm::updates::extract_latest_version_from_packument;
+    let standard = serde_json::json!({"dist-tags": {"latest": "2.1.340", "next": "2.2.0-beta.1"}});
+    assert_eq!(
+        extract_latest_version_from_packument(&standard).as_deref(),
+        Some("2.1.340")
+    );
+    let single_doc = serde_json::json!({"version": "1.5.0"});
+    assert_eq!(
+        extract_latest_version_from_packument(&single_doc).as_deref(),
+        Some("1.5.0")
+    );
+    let prerelease_only =
+        serde_json::json!({"dist-tags": {"alpha": "0.2.3-alpha.4", "canary": "0.2.4-alpha.1"}});
+    assert_eq!(
+        extract_latest_version_from_packument(&prerelease_only).as_deref(),
+        Some("0.2.4-alpha.1")
+    );
+}
+
+#[test]
+fn test_migration_copy_and_move_safety_guards() {
+    use nm_core::models::MigrationMode;
+    use nm_core::npm::migrator::should_remove_source_package;
+
+    let tmp = TempDir::new().unwrap();
+    let nvm_root = tmp.path().join(".nvm");
+    for ver in ["v20.10.0", "v22.10.0"] {
+        let ver_dir = nvm_root.join("versions").join("node").join(ver);
+        fs::create_dir_all(ver_dir.join("bin")).unwrap();
+        fs::write(ver_dir.join("bin").join("node"), "").unwrap();
+        fs::create_dir_all(ver_dir.join("lib").join("node_modules")).unwrap();
+    }
+
+    let versions = NvmUnixProvider::scan_versions_in_dir(&nvm_root, None).unwrap();
+    let v20 = versions.iter().find(|v| v.version == "v20.10.0").unwrap();
+    let v22 = versions.iter().find(|v| v.version == "v22.10.0").unwrap();
+
+    // Copy mode never removes source packages
+    assert!(!should_remove_source_package(
+        MigrationMode::Copy,
+        v20,
+        v22,
+        "typescript"
+    ));
+
+    // Move mode removes normal user packages between distinct isolated Node versions
+    assert!(should_remove_source_package(
+        MigrationMode::Move,
+        v20,
+        v22,
+        "typescript"
+    ));
+
+    // Move mode never removes built-in npm/corepack or when source == target
+    assert!(!should_remove_source_package(
+        MigrationMode::Move,
+        v20,
+        v22,
+        "npm"
+    ));
+    assert!(!should_remove_source_package(
+        MigrationMode::Move,
+        v20,
+        v20,
+        "typescript"
+    ));
+
+    // Move mode never removes when sharing the same global node_modules directory
+    let shared_prefix = tmp.path().join("shared-prefix");
+    fs::create_dir_all(shared_prefix.join("lib").join("node_modules")).unwrap();
+    let shared_versions =
+        NvmUnixProvider::scan_versions_in_dir(&nvm_root, Some(&shared_prefix)).unwrap();
+    let sv20 = shared_versions
+        .iter()
+        .find(|v| v.version == "v20.10.0")
+        .unwrap();
+    let sv22 = shared_versions
+        .iter()
+        .find(|v| v.version == "v22.10.0")
+        .unwrap();
+    assert!(!should_remove_source_package(
+        MigrationMode::Move,
+        sv20,
+        sv22,
+        "typescript"
+    ));
+
+    // Legacy config JSON without `defaultMigrationMode` deserializes cleanly to Copy
+    let legacy_json = r#"{"nodeMirror":"https://nodejs.org/dist","npmRegistry":null,"customNvmDir":null,"customFnmDir":null,"customBrewPrefix":null,"defaultMigrationStrategy":"latest","theme":"system"}"#;
+    let parsed: AppConfig = serde_json::from_str(legacy_json).unwrap();
+    assert_eq!(parsed.default_migration_mode, MigrationMode::Copy);
+}
+
+#[test]
+fn test_manager_installer_single_conflict_guard() {
+    use nm_core::manager_installer::ensure_no_existing_provider;
+    use nm_core::models::{
+        DetectedProvider, EnvironmentOverview, NodeInstallMode, ProviderCapabilities, ProviderKind,
+    };
+    use nm_core::NmError;
+    use std::path::PathBuf;
+
+    let empty = EnvironmentOverview {
+        os: "macos".to_string(),
+        arch: "aarch64".to_string(),
+        providers: vec![],
+        primary_provider_id: None,
+        versions: vec![],
+        active_node_path: None,
+        active_node_version: None,
+        npmrc_prefix_override: None,
+        warnings: vec![],
+    };
+    assert!(ensure_no_existing_provider(&empty).is_ok());
+
+    for (kind, id, name) in [
+        (ProviderKind::System, "system", "系统 Node"),
+        (ProviderKind::Nvm, "nvm", "nvm"),
+        (ProviderKind::Fnm, "fnm", "fnm"),
+        (ProviderKind::Brew, "brew", "Homebrew"),
+    ] {
+        let mut with_one = empty.clone();
+        with_one.providers.push(DetectedProvider {
+            id: id.to_string(),
+            kind,
+            display_name: name.to_string(),
+            root_dir: PathBuf::from("/tmp/mock"),
+            executable_path: None,
+            is_primary: true,
+            version_count: 0,
+            capabilities: ProviderCapabilities {
+                can_install_node: kind != ProviderKind::System,
+                can_uninstall_node: kind != ProviderKind::System,
+                can_set_default: matches!(kind, ProviderKind::Nvm | ProviderKind::Fnm),
+                install_mode: NodeInstallMode::ExactSemver,
+                supports_mirror: true,
+            },
+            notes: vec![],
+        });
+        let err = ensure_no_existing_provider(&with_one).unwrap_err();
+        match err {
+            NmError::ManagerAlreadyExists(msg) => assert!(msg.contains(name)),
+            other => panic!("expected ManagerAlreadyExists for {name}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn test_manager_installer_os_assets_and_shell_blocks() {
+    use nm_core::manager_installer::{
+        build_brew_shell_init_block, build_fnm_shell_init_block, build_nvm_shell_init_block,
+        detect_shell_kind_from_rc, fnm_release_asset_name, is_manager_supported_on_os,
+        FNM_INIT_END, FNM_INIT_START,
+    };
+    use nm_core::mirrors::upsert_managed_shell_block;
+    use nm_core::models::ManagerInstallerKind;
+    use std::path::Path;
+
+    assert!(is_manager_supported_on_os(ManagerInstallerKind::Fnm, "macos"));
+    assert!(is_manager_supported_on_os(ManagerInstallerKind::Fnm, "linux"));
+    assert!(is_manager_supported_on_os(ManagerInstallerKind::Fnm, "windows"));
+    assert!(is_manager_supported_on_os(ManagerInstallerKind::Nvm, "windows"));
+    assert!(is_manager_supported_on_os(ManagerInstallerKind::Brew, "macos"));
+    assert!(is_manager_supported_on_os(ManagerInstallerKind::Brew, "linux"));
+    assert!(!is_manager_supported_on_os(ManagerInstallerKind::Brew, "windows"));
+
+    assert_eq!(fnm_release_asset_name("macos", "aarch64").unwrap(), "fnm-macos.zip");
+    assert_eq!(fnm_release_asset_name("macos", "x86_64").unwrap(), "fnm-macos.zip");
+    assert_eq!(fnm_release_asset_name("windows", "x86_64").unwrap(), "fnm-windows.zip");
+    assert_eq!(fnm_release_asset_name("linux", "x86_64").unwrap(), "fnm-linux.zip");
+    assert_eq!(fnm_release_asset_name("linux", "aarch64").unwrap(), "fnm-arm64.zip");
+
+    assert_eq!(detect_shell_kind_from_rc(Path::new("/Users/u/.zshrc")), "zsh");
+    assert_eq!(detect_shell_kind_from_rc(Path::new("/home/u/.bashrc")), "bash");
+    assert_eq!(detect_shell_kind_from_rc(Path::new("/home/u/.config/fish/config.fish")), "fish");
+
+    let fnm_zsh = build_fnm_shell_init_block(Path::new("/Users/u/.local/share/fnm"), "zsh");
+    assert!(fnm_zsh.contains("FNM_DIR=\"/Users/u/.local/share/fnm\""));
+    assert!(fnm_zsh.contains("fnm env --use-on-cd --shell zsh"));
+
+    let fnm_fish = build_fnm_shell_init_block(Path::new("/Users/u/.local/share/fnm"), "fish");
+    assert!(fnm_fish.contains("fish_add_path"));
+    assert!(fnm_fish.contains("fnm env --use-on-cd --shell fish | source"));
+
+    let rc1 = upsert_managed_shell_block("", FNM_INIT_START, FNM_INIT_END, Some(&fnm_zsh));
+    let rc2 = upsert_managed_shell_block(&rc1, FNM_INIT_START, FNM_INIT_END, Some(&fnm_zsh));
+    assert_eq!(rc2.matches(FNM_INIT_START).count(), 1);
+
+    let nvm_block = build_nvm_shell_init_block(Path::new("/Users/u/.nvm"));
+    assert!(nvm_block.contains("export NVM_DIR=\"/Users/u/.nvm\""));
+    assert!(nvm_block.contains("$NVM_DIR/nvm.sh"));
+
+    let brew_zsh = build_brew_shell_init_block(Path::new("/opt/homebrew/bin/brew"), "zsh");
+    assert!(brew_zsh.contains("\"/opt/homebrew/bin/brew\" shellenv"));
+    let brew_fish = build_brew_shell_init_block(Path::new("/opt/homebrew/bin/brew"), "fish");
+    assert!(brew_fish.contains("eval (\"/opt/homebrew/bin/brew\" shellenv)"));
 }

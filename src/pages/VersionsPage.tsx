@@ -12,6 +12,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Wrench,
 } from "lucide-react";
 import clsx from "clsx";
 import { api, parseError } from "../api/tauri";
@@ -40,7 +41,19 @@ export function VersionsPage() {
   const updatesByVersion = useAppStore((s) => s.updatesByVersion);
   const checkingUpdatesFor = useAppStore((s) => s.checkingUpdatesFor);
   const checkAllUpdates = useAppStore((s) => s.checkAllUpdates);
+  const tasks = useAppStore((s) => s.tasks);
+  const setInstallManagerModalOpen = useAppStore(
+    (s) => s.setInstallManagerModalOpen,
+  );
   const pushToast = useAppStore((s) => s.pushToast);
+
+  const hasNoManager =
+    overview !== null &&
+    overview.providers.length === 0 &&
+    overview.versions.length === 0;
+  const installingManager = tasks.some(
+    (t) => t.kind === "installManager" && t.status === "running",
+  );
 
   const [deletingVersion, setDeletingVersion] = useState<NodeVersion | null>(
     null,
@@ -174,14 +187,30 @@ export function VersionsPage() {
             <ArrowLeftRight className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             一键迁移包
           </button>
-          <button
-            type="button"
-            onClick={() => setActivePage("install")}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            安装新版本
-          </button>
+          {hasNoManager ? (
+            <button
+              type="button"
+              disabled={installingManager}
+              onClick={() => setInstallManagerModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors disabled:opacity-60"
+            >
+              {installingManager ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Wrench className="w-3.5 h-3.5" />
+              )}
+              {installingManager ? "正在安装管理器..." : "一键安装管理器"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActivePage("install")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              安装新版本
+            </button>
+          )}
         </div>
       </div>
 
@@ -296,25 +325,66 @@ export function VersionsPage() {
 
       {/* Version cards */}
       {filteredVersions.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/60 dark:bg-slate-900/40 p-12 text-center space-y-3">
-          <HardDrive className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
-          <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-            {scanning ? "正在扫描本地 Node 版本..." : "当前来源下暂无已安装的 Node 版本"}
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            你可以前往“获取与安装”一键下载最新 LTS 版本，或在“环境与设置”中检查路径配置。
-          </p>
-          {!scanning && (
-            <button
-              type="button"
-              onClick={() => setActivePage("install")}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              浏览可安装的 Node 版本
-            </button>
-          )}
-        </div>
+        !scanning && hasNoManager ? (
+          <div className="rounded-2xl border border-dashed border-emerald-500/40 bg-emerald-500/5 dark:bg-emerald-950/20 p-10 text-center space-y-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
+              <Wrench className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                本机未检测到任何 Node 环境或版本管理器
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
+                系统默认 Node、nvm、fnm 与 Homebrew 均未检测到。你可以直接一键安装其中一个版本管理器（
+                <b>仅允许安装 1 个</b>，避免多管理器 PATH 冲突），安装完成后即可管理任意 Node 版本。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={installingManager}
+                onClick={() => setInstallManagerModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors disabled:opacity-60"
+              >
+                {installingManager ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                {installingManager
+                  ? "正在安装管理器，请查看底部任务日志..."
+                  : "一键选择并安装 Node 管理器"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivePage("settings")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                手动指定已有路径
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/60 dark:bg-slate-900/40 p-12 text-center space-y-3">
+            <HardDrive className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              {scanning ? "正在扫描本地 Node 版本..." : "当前来源下暂无已安装的 Node 版本"}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              你可以前往“获取与安装”一键下载最新 LTS 版本，或在“环境与设置”中检查路径配置。
+            </p>
+            {!scanning && (
+              <button
+                type="button"
+                onClick={() => setActivePage("install")}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                浏览可安装的 Node 版本
+              </button>
+            )}
+          </div>
+        )
       ) : (
         <div className="space-y-3">
           {filteredVersions.map((ver) => {

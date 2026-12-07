@@ -3,17 +3,23 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Copy,
   Link2,
   Loader2,
   Play,
   RotateCcw,
+  Scissors,
   Shield,
   XCircle,
 } from "lucide-react";
 import clsx from "clsx";
 import { api, parseError } from "../api/tauri";
 import { useAppStore } from "../store/useAppStore";
-import type { MigrationPlan, MigrationVersionStrategy } from "../types";
+import type {
+  MigrationMode,
+  MigrationPlan,
+  MigrationVersionStrategy,
+} from "../types";
 import { NPM_REGISTRY_PRESETS } from "../utils/format";
 
 export function MigratePage() {
@@ -29,6 +35,9 @@ export function MigratePage() {
   const [targetId, setTargetId] = useState<string>("");
   const [strategy, setStrategy] = useState<MigrationVersionStrategy>(
     config.defaultMigrationStrategy,
+  );
+  const [mode, setMode] = useState<MigrationMode>(
+    config.defaultMigrationMode ?? "copy",
   );
   const [registry, setRegistry] = useState<string>(config.npmRegistry ?? "");
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
@@ -156,6 +165,7 @@ export function MigratePage() {
         targetVersionId: targetId,
         packages,
         strategy,
+        mode,
         registry: registry.trim() ? registry.trim() : null,
       });
       setCurrentTaskId(summary.id);
@@ -245,7 +255,51 @@ export function MigratePage() {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  迁移方式（复制 / 剪切）
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMode("copy")}
+                    className={clsx(
+                      "flex-1 px-3 py-2 rounded-lg text-xs font-medium border text-left transition-colors",
+                      mode === "copy"
+                        ? "border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800",
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Copy className="w-3.5 h-3.5" />
+                      复制
+                    </div>
+                    <div className="text-[10px] opacity-75 mt-0.5">
+                      保留源版本原包
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode("move")}
+                    className={clsx(
+                      "flex-1 px-3 py-2 rounded-lg text-xs font-medium border text-left transition-colors",
+                      mode === "move"
+                        ? "border-amber-500 bg-amber-500/12 text-amber-800 dark:text-amber-300"
+                        : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800",
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Scissors className="w-3.5 h-3.5" />
+                      剪切
+                    </div>
+                    <div className="text-[10px] opacity-75 mt-0.5">
+                      成功后卸载源包
+                    </div>
+                  </button>
+                </div>
+              </div>
+
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
                   迁移版本策略
@@ -261,9 +315,9 @@ export function MigratePage() {
                         : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800",
                     )}
                   >
-                    <div>安装最新版 (@latest)</div>
+                    <div>最新版 (@latest)</div>
                     <div className="text-[10px] opacity-75 mt-0.5">
-                      推荐 · 避免跨 Node 大版本 ABI 冲突
+                      推荐 · 避免 ABI 冲突
                     </div>
                   </button>
                   <button
@@ -276,9 +330,9 @@ export function MigratePage() {
                         : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800",
                     )}
                   >
-                    <div>锁定原版本号 (@x.y.z)</div>
+                    <div>锁定原版 (@x.y.z)</div>
                     <div className="text-[10px] opacity-75 mt-0.5">
-                      严格保持与源环境版本一致
+                      与源环境严格一致
                     </div>
                   </button>
                 </div>
@@ -291,7 +345,7 @@ export function MigratePage() {
                 <select
                   value={registry}
                   onChange={(e) => setRegistry(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  className="w-full px-3 py-2.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                 >
                   {NPM_REGISTRY_PRESETS.map((p) => (
                     <option key={p.label} value={p.url}>
@@ -301,6 +355,17 @@ export function MigratePage() {
                 </select>
               </div>
             </div>
+
+            {mode === "move" && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
+                <Scissors className="w-4 h-4 shrink-0" />
+                <span>
+                  <b>剪切模式已开启：</b>
+                  将逐包先在目标 Node 版本安装，<b>确认安装成功后</b>
+                  再自动从源 Node 版本卸载；若某个包安装失败，源版本中的原包会被完整保留。
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Warnings */}
@@ -454,7 +519,8 @@ export function MigratePage() {
                               title={liveState.error ?? undefined}
                               className={clsx(
                                 "inline-flex items-center gap-1 text-[11px] font-medium",
-                                liveState.status === "installing" &&
+                                (liveState.status === "installing" ||
+                                  liveState.status === "removingSource") &&
                                   "text-sky-600 dark:text-sky-400",
                                 liveState.status === "success" &&
                                   "text-emerald-600 dark:text-emerald-400",
@@ -470,10 +536,20 @@ export function MigratePage() {
                                   安装中
                                 </>
                               )}
+                              {liveState.status === "removingSource" && (
+                                <>
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                  清理源包
+                                </>
+                              )}
                               {liveState.status === "success" && (
                                 <>
                                   <CheckCircle2 className="w-3.5 h-3.5" />
-                                  已迁移
+                                  {liveState.sourceRemoved
+                                    ? "已剪切"
+                                    : liveState.error
+                                      ? "已装(源未删)"
+                                      : "已复制"}
                                 </>
                               )}
                               {liveState.status === "failed" && (
@@ -505,7 +581,9 @@ export function MigratePage() {
                   </span>
                 ) : (
                   <span>
-                    已选 <b>{selectedNames.length}</b> 个包，策略：
+                    已选 <b>{selectedNames.length}</b> 个包 · 模式：
+                    <b>{mode === "move" ? "剪切（清理源包）" : "复制（保留源包）"}</b>
+                    {" · "}版本：
                     {strategy === "latest" ? "最新版 (@latest)" : "锁定原版本"}
                   </span>
                 )}
@@ -515,14 +593,22 @@ export function MigratePage() {
                 type="button"
                 disabled={!canStart}
                 onClick={() => void runMigration(selectedNames)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors disabled:opacity-45"
+                className={clsx(
+                  "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white shadow-xs transition-colors disabled:opacity-45",
+                  mode === "move"
+                    ? "bg-amber-600 hover:bg-amber-700"
+                    : "bg-emerald-600 hover:bg-emerald-700",
+                )}
               >
                 {submitting || activeTask?.status === "running" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : mode === "move" ? (
+                  <Scissors className="w-3.5 h-3.5" />
                 ) : (
                   <Play className="w-3.5 h-3.5 fill-current" />
                 )}
-                开始一键迁移 ({selectedNames.length})
+                {mode === "move" ? "开始剪切迁移" : "开始复制迁移"} (
+                {selectedNames.length})
               </button>
             </div>
           </div>

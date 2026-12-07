@@ -141,6 +141,16 @@ pub enum MigrationVersionStrategy {
     Exact,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum MigrationMode {
+    /// Install into target and keep packages in source.
+    #[default]
+    Copy,
+    /// Install into target, and once confirmed succeeded, uninstall from source.
+    Move,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationPackageItem {
@@ -179,6 +189,8 @@ pub struct MigrationRequest {
     pub target_version_id: String,
     pub packages: Vec<MigrationSelectedPackage>,
     pub strategy: MigrationVersionStrategy,
+    #[serde(default)]
+    pub mode: MigrationMode,
     pub registry: Option<String>,
 }
 
@@ -187,6 +199,7 @@ pub struct MigrationRequest {
 pub enum MigrationItemStatus {
     Pending,
     Installing,
+    RemovingSource,
     Success,
     Failed,
     Skipped,
@@ -198,6 +211,8 @@ pub struct MigrationItemResult {
     pub name: String,
     pub spec: String,
     pub status: MigrationItemStatus,
+    #[serde(default)]
+    pub source_removed: bool,
     pub error: Option<String>,
 }
 
@@ -206,7 +221,13 @@ pub struct MigrationItemResult {
 pub struct MigrationReport {
     pub source_version_id: String,
     pub target_version_id: String,
+    #[serde(default)]
+    pub mode: MigrationMode,
     pub succeeded: Vec<String>,
+    #[serde(default)]
+    pub removed_from_source: Vec<String>,
+    #[serde(default)]
+    pub source_remove_failed: Vec<MigrationItemResult>,
     pub failed: Vec<MigrationItemResult>,
     pub cancelled: bool,
 }
@@ -234,6 +255,43 @@ pub struct LogLine {
     pub line: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ManagerInstallerKind {
+    Fnm,
+    Nvm,
+    Brew,
+}
+
+impl ManagerInstallerKind {
+    pub fn display_name(&self, os: &str) -> &'static str {
+        match self {
+            ManagerInstallerKind::Fnm => "fnm",
+            ManagerInstallerKind::Nvm => {
+                if os == "windows" {
+                    "nvm-windows"
+                } else {
+                    "nvm"
+                }
+            }
+            ManagerInstallerKind::Brew => "Homebrew",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagerInstallerOption {
+    pub kind: ManagerInstallerKind,
+    pub display_name: String,
+    pub recommended: bool,
+    pub supported_on_current_os: bool,
+    pub requires_elevation: bool,
+    pub summary: String,
+    pub install_path_hint: String,
+    pub note: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -243,6 +301,8 @@ pub struct AppConfig {
     pub custom_fnm_dir: Option<PathBuf>,
     pub custom_brew_prefix: Option<PathBuf>,
     pub default_migration_strategy: MigrationVersionStrategy,
+    #[serde(default)]
+    pub default_migration_mode: MigrationMode,
     pub theme: String,
 }
 
@@ -322,8 +382,27 @@ pub struct VersionUpdateCheckResult {
 pub struct AllUpdatesCheckResult {
     pub total_checked: usize,
     pub total_outdated: usize,
+    #[serde(default)]
+    pub total_failed: usize,
     pub registry_used: String,
     pub versions: Vec<VersionUpdateCheckResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckItemProgress {
+    pub version_ids: Vec<String>,
+    pub package_name: String,
+    pub latest_version: Option<String>,
+    pub error: Option<String>,
+    pub items_by_version: Vec<VersionPackageUpdateItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionPackageUpdateItem {
+    pub version_id: String,
+    pub info: PackageUpdateInfo,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -360,6 +439,7 @@ impl Default for AppConfig {
             custom_fnm_dir: None,
             custom_brew_prefix: None,
             default_migration_strategy: MigrationVersionStrategy::Latest,
+            default_migration_mode: MigrationMode::Copy,
             theme: "system".to_string(),
         }
     }

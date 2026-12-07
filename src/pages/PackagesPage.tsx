@@ -553,6 +553,15 @@ export function PackagesPage() {
                                 <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                                   v{pkg.version}
                                 </span>
+                                {!upd &&
+                                  !pkg.isBuiltin &&
+                                  !pkg.isSymlink &&
+                                  (isCheckingCurrent || isCheckingAll) && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                      检查中
+                                    </span>
+                                  )}
                                 {upd?.hasUpdate && upd.latestVersion && (
                                   <span
                                     title={`可更新类型: ${upd.updateKind}`}
@@ -571,12 +580,18 @@ export function PackagesPage() {
                                   </span>
                                 )}
                                 {upd?.error && (
-                                  <span
-                                    title={upd.error}
-                                    className="text-[10px] text-rose-500"
+                                  <button
+                                    type="button"
+                                    disabled={checkingUpdatesFor !== null}
+                                    onClick={() =>
+                                      void checkVersionUpdates(activeVersion.id)
+                                    }
+                                    title={`${upd.error}\n点击重新检查更新`}
+                                    className="inline-flex items-center gap-1 text-[10px] text-rose-500 hover:text-rose-600 hover:underline disabled:opacity-50"
                                   >
                                     检查失败
-                                  </span>
+                                    <RefreshCw className="w-2.5 h-2.5" />
+                                  </button>
                                 )}
                               </div>
                             </td>

@@ -1,8 +1,19 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, FolderSearch, RefreshCw, Save } from "lucide-react";
+import {
+  CheckCircle2,
+  FolderSearch,
+  Loader2,
+  RefreshCw,
+  Save,
+  Wrench,
+} from "lucide-react";
 import clsx from "clsx";
 import { useAppStore } from "../store/useAppStore";
-import type { AppConfig, MigrationVersionStrategy } from "../types";
+import type {
+  AppConfig,
+  MigrationMode,
+  MigrationVersionStrategy,
+} from "../types";
 import {
   NODE_MIRROR_PRESETS,
   NPM_REGISTRY_PRESETS,
@@ -15,6 +26,18 @@ export function SettingsPage() {
   const scanning = useAppStore((s) => s.scanning);
   const saveConfig = useAppStore((s) => s.saveConfig);
   const refreshEnvironment = useAppStore((s) => s.refreshEnvironment);
+  const tasks = useAppStore((s) => s.tasks);
+  const setInstallManagerModalOpen = useAppStore(
+    (s) => s.setInstallManagerModalOpen,
+  );
+
+  const hasNoManager =
+    overview !== null &&
+    overview.providers.length === 0 &&
+    overview.versions.length === 0;
+  const installingManager = tasks.some(
+    (t) => t.kind === "installManager" && t.status === "running",
+  );
 
   const [draft, setDraft] = useState<AppConfig>(config);
   const [saving, setSaving] = useState(false);
@@ -137,7 +160,26 @@ export function SettingsPage() {
       </section>
 
       {/* Preferences */}
-      <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+      <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+            默认迁移方式
+          </label>
+          <select
+            value={draft.defaultMigrationMode ?? "copy"}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                defaultMigrationMode: e.target.value as MigrationMode,
+              })
+            }
+            className="w-full px-3 py-2 rounded-lg text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          >
+            <option value="copy">复制（保留源版本包）</option>
+            <option value="move">剪切（目标成功后清理源包）</option>
+          </select>
+        </div>
+
         <div className="space-y-1.5">
           <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
             默认包迁移版本策略
@@ -266,47 +308,75 @@ export function SettingsPage() {
         </div>
 
         {overview ? (
-          <div className="space-y-2.5 text-xs">
-            {overview.providers.map((p) => (
-              <div
-                key={p.id}
-                className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-1"
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={clsx(
-                      "px-2 py-0.5 rounded border text-[11px] font-medium",
-                      providerBadgeStyle(p.kind),
-                    )}
-                  >
-                    {p.displayName}
-                  </span>
-                  {p.isPrimary && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                      <CheckCircle2 className="w-3 h-3" />
-                      主管理器
-                    </span>
-                  )}
-                  <span className="text-slate-500">
-                    已发现 {p.versionCount} 个版本
-                  </span>
-                </div>
-                <p className="font-mono text-[11px] text-slate-600 dark:text-slate-400 break-all">
-                  根目录：{p.rootDir}
+          overview.providers.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/5 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5">
+                <p className="font-medium text-slate-800 dark:text-slate-100">
+                  未检测到系统默认 Node、nvm、fnm 或 Homebrew
                 </p>
-                {p.executablePath && (
-                  <p className="font-mono text-[11px] text-slate-500 break-all">
-                    执行入口：{p.executablePath}
-                  </p>
-                )}
-                {p.notes.map((n, i) => (
-                  <p key={i} className="text-[11px] text-amber-600 dark:text-amber-400">
-                    注：{n}
-                  </p>
-                ))}
+                <p className="text-slate-500 dark:text-slate-400">
+                  可以一键安装其中一个版本管理器（仅限单选，防止冲突），或在上方填写自定义安装路径。
+                </p>
               </div>
-            ))}
-          </div>
+              {hasNoManager && (
+                <button
+                  type="button"
+                  disabled={installingManager}
+                  onClick={() => setInstallManagerModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors disabled:opacity-60"
+                >
+                  {installingManager ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Wrench className="w-3.5 h-3.5" />
+                  )}
+                  {installingManager ? "正在安装..." : "一键安装管理器"}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5 text-xs">
+              {overview.providers.map((p) => (
+                <div
+                  key={p.id}
+                  className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-1"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={clsx(
+                        "px-2 py-0.5 rounded border text-[11px] font-medium",
+                        providerBadgeStyle(p.kind),
+                      )}
+                    >
+                      {p.displayName}
+                    </span>
+                    {p.isPrimary && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                        <CheckCircle2 className="w-3 h-3" />
+                        主管理器
+                      </span>
+                    )}
+                    <span className="text-slate-500">
+                      已发现 {p.versionCount} 个版本
+                    </span>
+                  </div>
+                  <p className="font-mono text-[11px] text-slate-600 dark:text-slate-400 break-all">
+                    根目录：{p.rootDir}
+                  </p>
+                  {p.executablePath && (
+                    <p className="font-mono text-[11px] text-slate-500 break-all">
+                      执行入口：{p.executablePath}
+                    </p>
+                  )}
+                  {p.notes.map((n, i) => (
+                    <p key={i} className="text-[11px] text-amber-600 dark:text-amber-400">
+                      注：{n}
+                    </p>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )
         ) : (
           <p className="text-xs text-slate-400">暂无诊断数据</p>
         )}

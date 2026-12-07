@@ -87,6 +87,8 @@ export interface RemoteNodeRelease {
 
 export type MigrationVersionStrategy = "latest" | "exact";
 
+export type MigrationMode = "copy" | "move";
+
 export interface MigrationPackageItem {
   name: string;
   sourceVersion: string;
@@ -117,12 +119,14 @@ export interface MigrationRequest {
   targetVersionId: string;
   packages: MigrationSelectedPackage[];
   strategy: MigrationVersionStrategy;
+  mode: MigrationMode;
   registry: string | null;
 }
 
 export type MigrationItemStatus =
   | "pending"
   | "installing"
+  | "removingSource"
   | "success"
   | "failed"
   | "skipped";
@@ -131,13 +135,17 @@ export interface MigrationItemResult {
   name: string;
   spec: string;
   status: MigrationItemStatus;
+  sourceRemoved: boolean;
   error: string | null;
 }
 
 export interface MigrationReport {
   sourceVersionId: string;
   targetVersionId: string;
+  mode: MigrationMode;
   succeeded: string[];
+  removedFromSource: string[];
+  sourceRemoveFailed: MigrationItemResult[];
   failed: MigrationItemResult[];
   cancelled: boolean;
 }
@@ -156,12 +164,27 @@ export interface ErrorPayload {
 }
 
 export type TaskKind =
+  | "installManager"
   | "installNode"
   | "uninstallNode"
   | "installPackages"
   | "uninstallPackages"
   | "migratePackages"
-  | "upgradePackages";
+  | "upgradePackages"
+  | "checkUpdates";
+
+export type ManagerInstallerKind = "fnm" | "nvm" | "brew";
+
+export interface ManagerInstallerOption {
+  kind: ManagerInstallerKind;
+  displayName: string;
+  recommended: boolean;
+  supportedOnCurrentOs: boolean;
+  requiresElevation: boolean;
+  summary: string;
+  installPathHint: string;
+  note: string | null;
+}
 
 export type TaskStatus = "running" | "completed" | "failed" | "cancelled";
 
@@ -185,6 +208,7 @@ export type TaskEvent =
       label: string;
       migrationItem: MigrationItemResult | null;
       upgradeItem: UpgradeItemResult | null;
+      updateItem: UpdateCheckItemProgress | null;
     }
   | {
       type: "completed";
@@ -192,6 +216,7 @@ export type TaskEvent =
       message: string;
       migrationReport: MigrationReport | null;
       upgradeReport: UpgradeReport | null;
+      updateCheckResult: AllUpdatesCheckResult | null;
     }
   | { type: "failed"; taskId: string; error: ErrorPayload }
   | { type: "cancelled"; taskId: string };
@@ -203,6 +228,7 @@ export interface AppConfig {
   customFnmDir: string | null;
   customBrewPrefix: string | null;
   defaultMigrationStrategy: MigrationVersionStrategy;
+  defaultMigrationMode: MigrationMode;
   theme: "system" | "light" | "dark";
 }
 
@@ -275,8 +301,22 @@ export interface VersionUpdateCheckResult {
 export interface AllUpdatesCheckResult {
   totalChecked: number;
   totalOutdated: number;
+  totalFailed: number;
   registryUsed: string;
   versions: VersionUpdateCheckResult[];
+}
+
+export interface VersionPackageUpdateItem {
+  versionId: string;
+  info: PackageUpdateInfo;
+}
+
+export interface UpdateCheckItemProgress {
+  versionIds: string[];
+  packageName: string;
+  latestVersion: string | null;
+  error: string | null;
+  itemsByVersion: VersionPackageUpdateItem[];
 }
 
 export interface UpgradeTargetGroup {

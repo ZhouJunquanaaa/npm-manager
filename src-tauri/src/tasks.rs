@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use nm_core::{
-    ErrorPayload, LogStream, MigrationItemResult, MigrationReport, NmError, Result,
-    UpgradeItemResult, UpgradeReport,
+    AllUpdatesCheckResult, ErrorPayload, LogStream, MigrationItemResult, MigrationReport, NmError,
+    Result, UpdateCheckItemProgress, UpgradeItemResult, UpgradeReport,
 };
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -17,12 +17,14 @@ pub const TASK_EVENT_NAME: &str = "task:event";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TaskKind {
+    InstallManager,
     InstallNode,
     UninstallNode,
     InstallPackages,
     UninstallPackages,
     MigratePackages,
     UpgradePackages,
+    CheckUpdates,
 }
 
 #[allow(dead_code)]
@@ -65,6 +67,7 @@ pub enum TaskEvent {
         label: String,
         migration_item: Option<MigrationItemResult>,
         upgrade_item: Option<UpgradeItemResult>,
+        update_item: Option<UpdateCheckItemProgress>,
     },
     #[serde(rename_all = "camelCase")]
     Completed {
@@ -72,6 +75,7 @@ pub enum TaskEvent {
         message: String,
         migration_report: Option<MigrationReport>,
         upgrade_report: Option<UpgradeReport>,
+        update_check_result: Option<AllUpdatesCheckResult>,
     },
     #[serde(rename_all = "camelCase")]
     Failed { task_id: String, error: ErrorPayload },
@@ -139,6 +143,28 @@ impl TaskHandle {
                 label: label.into(),
                 migration_item,
                 upgrade_item,
+                update_item: None,
+            },
+        );
+    }
+
+    pub fn emit_update_progress(
+        &self,
+        completed: usize,
+        total: usize,
+        label: impl Into<String>,
+        update_item: UpdateCheckItemProgress,
+    ) {
+        let _ = self.app.emit(
+            TASK_EVENT_NAME,
+            TaskEvent::Progress {
+                task_id: self.summary.id.clone(),
+                completed,
+                total,
+                label: label.into(),
+                migration_item: None,
+                upgrade_item: None,
+                update_item: Some(update_item),
             },
         );
     }
@@ -157,6 +183,26 @@ impl TaskHandle {
         migration_report: Option<MigrationReport>,
         upgrade_report: Option<UpgradeReport>,
     ) {
+        self.finish_ok_with_all(message, migration_report, upgrade_report, None)
+            .await;
+    }
+
+    pub async fn finish_ok_updates(
+        &self,
+        message: impl Into<String>,
+        update_check_result: AllUpdatesCheckResult,
+    ) {
+        self.finish_ok_with_all(message, None, None, Some(update_check_result))
+            .await;
+    }
+
+    async fn finish_ok_with_all(
+        &self,
+        message: impl Into<String>,
+        migration_report: Option<MigrationReport>,
+        upgrade_report: Option<UpgradeReport>,
+        update_check_result: Option<AllUpdatesCheckResult>,
+    ) {
         if self.finished.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -170,6 +216,7 @@ impl TaskHandle {
                 message: message.into(),
                 migration_report,
                 upgrade_report,
+                update_check_result,
             },
         );
     }

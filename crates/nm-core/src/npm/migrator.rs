@@ -1,10 +1,10 @@
 use crate::env::EnvContext;
 use crate::error::{NmError, Result};
 use crate::models::{
-    MigrationItemResult, MigrationItemStatus, MigrationPackageItem, MigrationPlan,
+    MigrationItemResult, MigrationItemStatus, MigrationMode, MigrationPackageItem, MigrationPlan,
     MigrationReport, MigrationRequest, MigrationVersionStrategy, NodeVersion,
 };
-use crate::npm::executor::install_global_packages;
+use crate::npm::executor::{install_global_packages, uninstall_global_packages};
 use crate::npm::scanner::{is_builtin_package, scan_node_modules};
 use crate::providers::LogSink;
 use std::collections::HashMap;
@@ -95,7 +95,20 @@ pub fn format_migration_spec(
     }
 }
 
+pub fn should_remove_source_package(
+    mode: MigrationMode,
+    source: &NodeVersion,
+    target: &NodeVersion,
+    pkg_name: &str,
+) -> bool {
+    mode == MigrationMode::Move
+        && source.id != target.id
+        && !same_directory(&source.global_node_modules, &target.global_node_modules)
+        && !is_builtin_package(pkg_name)
+}
+
 pub async fn execute_migration<F>(
+    source: &NodeVersion,
     target: &NodeVersion,
     req: &MigrationRequest,
     ctx: &EnvContext,
@@ -108,12 +121,19 @@ where
 {
     let total = req.packages.len();
     let mut succeeded = Vec::new();
+    let mut removed_from_source = Vec::new();
+    let mut source_remove_failed = Vec::new();
     let mut failed = Vec::new();
     let mut cancelled = false;
 
+    let mode_label = match req.mode {
+        MigrationMode::Copy => "复制（保留源包）",
+        MigrationMode::Move => "剪切（安装成功后清理源包）",
+    };
+
     log.system(format!(
-        "开始迁移 {} 个全局 npm 包到 Node {}（策略: {:?}）...",
-        total, target.version, req.strategy
+        "开始从 Node {} 迁移 {} 个全局 npm 包到 Node {}（模式: {}，版本策略: {:?}）...",
+        source.version, total, target.version, mode_label, req.strategy
     ));
 
     for (idx, pkg) in req.packages.iter().enumerate() {
@@ -128,6 +148,7 @@ where
                 name: pkg.name.clone(),
                 spec: pkg.name.clone(),
                 status: MigrationItemStatus::Skipped,
+                source_removed: false,
                 error: Some("已跳过受保护的内置包".into()),
             };
             on_progress(MigrationProgressUpdate {
@@ -147,11 +168,18 @@ where
                 name: pkg.name.clone(),
                 spec: spec.clone(),
                 status: MigrationItemStatus::Installing,
+                source_removed: false,
                 error: None,
             },
         });
 
-        log.system(format!("[{}/{}] 正在安装 {} ...", idx + 1, total, spec));
+        log.system(format!(
+            "[{}/{}] 正在目标版本 {} 安装 {} ...",
+            idx + 1,
+            total,
+            target.version,
+            spec
+        ));
 
         match install_global_packages(
             target,
@@ -165,7 +193,83 @@ where
         {
             Ok(()) => {
                 succeeded.push(pkg.name.clone());
-                log.system(format!("[{}/{}] {} 安装成功", idx + 1, total, spec));
+                log.system(format!("[{}/{}] {} 目标安装成功", idx + 1, total, spec));
+
+                // In Move (cut) mode, only uninstall from source AFTER target install succeeded.
+                let mut source_removed = false;
+                let mut cleanup_error: Option<String> = None;
+
+                if should_remove_source_package(req.mode, source, target, &pkg.name) {
+                    on_progress(MigrationProgressUpdate {
+                        completed: idx,
+                        total,
+                        current: MigrationItemResult {
+                            name: pkg.name.clone(),
+                            spec: spec.clone(),
+                            status: MigrationItemStatus::RemovingSource,
+                            source_removed: false,
+                            error: None,
+                        },
+                    });
+
+                    log.system(format!(
+                        "[{}/{}] 剪切模式：正在从源版本 {} 卸载 {} ...",
+                        idx + 1,
+                        total,
+                        source.version,
+                        pkg.name
+                    ));
+
+                    match uninstall_global_packages(
+                        source,
+                        std::slice::from_ref(&pkg.name),
+                        ctx,
+                        log,
+                        cancel.clone(),
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            source_removed = true;
+                            removed_from_source.push(pkg.name.clone());
+                            log.system(format!(
+                                "[{}/{}] {} 已从源版本 {} 清理完成",
+                                idx + 1,
+                                total,
+                                pkg.name,
+                                source.version
+                            ));
+                        }
+                        Err(NmError::Cancelled) => {
+                            cancelled = true;
+                            on_progress(MigrationProgressUpdate {
+                                completed: idx + 1,
+                                total,
+                                current: MigrationItemResult {
+                                    name: pkg.name.clone(),
+                                    spec: spec.clone(),
+                                    status: MigrationItemStatus::Success,
+                                    source_removed: false,
+                                    error: Some("目标已安装，源版本卸载被取消".into()),
+                                },
+                            });
+                            break;
+                        }
+                        Err(err) => {
+                            let msg = format!("目标已安装，但源版本清理失败: {err}");
+                            log.system(format!("[{}/{}] {}", idx + 1, total, msg));
+                            cleanup_error = Some(msg.clone());
+                            source_remove_failed.push(MigrationItemResult {
+                                name: pkg.name.clone(),
+                                spec: spec.clone(),
+                                status: MigrationItemStatus::Success,
+                                source_removed: false,
+                                error: Some(msg),
+                            });
+                        }
+                    }
+                }
+
                 on_progress(MigrationProgressUpdate {
                     completed: idx + 1,
                     total,
@@ -173,7 +277,8 @@ where
                         name: pkg.name.clone(),
                         spec,
                         status: MigrationItemStatus::Success,
-                        error: None,
+                        source_removed,
+                        error: cleanup_error,
                     },
                 });
             }
@@ -183,17 +288,24 @@ where
             }
             Err(err) => {
                 let err_msg = err.to_string();
+                let preserve_note = if req.mode == MigrationMode::Move {
+                    "（已自动保留源版本原包）"
+                } else {
+                    ""
+                };
                 log.system(format!(
-                    "[{}/{}] {} 安装失败: {}",
+                    "[{}/{}] {} 安装失败{}: {}",
                     idx + 1,
                     total,
                     spec,
+                    preserve_note,
                     err_msg
                 ));
                 let item = MigrationItemResult {
                     name: pkg.name.clone(),
                     spec,
                     status: MigrationItemStatus::Failed,
+                    source_removed: false,
                     error: Some(err_msg),
                 };
                 failed.push(item.clone());
@@ -206,17 +318,35 @@ where
         }
     }
 
+    let summary_tail = if req.mode == MigrationMode::Move {
+        format!(
+            "，已清理源包 {} 个{}",
+            removed_from_source.len(),
+            if source_remove_failed.is_empty() {
+                String::new()
+            } else {
+                format!("（源清理失败 {} 个）", source_remove_failed.len())
+            }
+        )
+    } else {
+        String::new()
+    };
+
     log.system(format!(
-        "迁移结束：成功 {} 个，失败 {} 个{}。",
+        "迁移结束：成功 {} 个，失败 {} 个{}{}。",
         succeeded.len(),
         failed.len(),
+        summary_tail,
         if cancelled { "（已取消）" } else { "" }
     ));
 
     Ok(MigrationReport {
         source_version_id: req.source_version_id.clone(),
         target_version_id: req.target_version_id.clone(),
+        mode: req.mode,
         succeeded,
+        removed_from_source,
+        source_remove_failed,
         failed,
         cancelled,
     })

@@ -1,13 +1,14 @@
 use crate::tasks::{TaskKind, TaskManager, TaskSummary};
+use nm_core::manager_installer;
 use nm_core::mirrors;
 use nm_core::npm::{executor, migrator, scanner, updates};
 use nm_core::remote::nodejs::fetch_remote_releases;
 use nm_core::{
-    compute_dir_size, load_config, save_config, AllUpdatesCheckResult, AppConfig,
-    DetectedProvider, DiscoveryRegistry, EnvContext, EnvironmentOverview, ErrorPayload,
-    InstallNodeRequest, LogSink, MigrationPlan, MigrationRequest, MigrationSelectedPackage,
-    MigrationVersionStrategy, MirrorLatencyResult, MirrorStatusOverview, MirrorTarget, NmError,
-    NodeVersion, NpmPackage, RemoteNodeRelease, UpgradeTargetGroup,
+    compute_dir_size, load_config, save_config, AppConfig, DetectedProvider, DiscoveryRegistry,
+    EnvContext, EnvironmentOverview, ErrorPayload, InstallNodeRequest, LogSink,
+    ManagerInstallerKind, ManagerInstallerOption, MigrationMode, MigrationPlan, MigrationRequest,
+    MigrationSelectedPackage, MigrationVersionStrategy, MirrorLatencyResult, MirrorStatusOverview,
+    MirrorTarget, NmError, NodeVersion, NpmPackage, RemoteNodeRelease, UpgradeTargetGroup,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -145,6 +146,7 @@ pub async fn install_node_version(
     mirror: Option<String>,
     migrate_from_version_id: Option<String>,
     migration_strategy: Option<MigrationVersionStrategy>,
+    migration_mode: Option<MigrationMode>,
 ) -> std::result::Result<TaskSummary, ErrorPayload> {
     let (ctx, detected) = state.find_provider(&provider_id).await.map_err(to_err)?;
     if !detected.capabilities.can_install_node {
@@ -230,15 +232,18 @@ pub async fn install_node_version(
                                 selected.len(),
                                 dst.version
                             ));
+                            let mode = migration_mode.unwrap_or(fresh_ctx.config.default_migration_mode);
                             let mreq = MigrationRequest {
                                 source_version_id: src.id.clone(),
                                 target_version_id: dst.id.clone(),
                                 packages: selected,
                                 strategy: migration_strategy.unwrap_or_default(),
+                                mode,
                                 registry: fresh_ctx.config.npm_registry.clone(),
                             };
                             let h_prog = handle.clone();
                             let report = migrator::execute_migration(
+                                src,
                                 dst,
                                 &mreq,
                                 &fresh_ctx,
@@ -259,11 +264,18 @@ pub async fn install_node_version(
                             let updated_overview = registry.discover_environment(&fresh_ctx).await;
                             *env_cache.write().await = Some((fresh_ctx, updated_overview));
 
+                            let mode_text = if mode == MigrationMode::Move {
+                                format!("，已清理源包 {} 个", report.removed_from_source.len())
+                            } else {
+                                String::new()
+                            };
+
                             return Ok((
                                 format!(
-                                    "Node {version} 安装完成，并迁移 {} 个全局包（失败 {} 个）",
+                                    "Node {version} 安装完成，并迁移 {} 个全局包（失败 {} 个{}）",
                                     report.succeeded.len(),
-                                    report.failed.len()
+                                    report.failed.len(),
+                                    mode_text
                                 ),
                                 Some(report),
                             ));
@@ -532,16 +544,33 @@ pub async fn start_migration(
     state: State<'_, AppState>,
     request: MigrationRequest,
 ) -> std::result::Result<TaskSummary, ErrorPayload> {
+    let (_, _, source) = state
+        .find_version(&request.source_version_id)
+        .await
+        .map_err(to_err)?;
     let (ctx, _, target) = state
         .find_version(&request.target_version_id)
         .await
         .map_err(to_err)?;
 
+    let action_label = match request.mode {
+        MigrationMode::Copy => "复制迁移",
+        MigrationMode::Move => "剪切迁移",
+    };
+
     let title = format!(
-        "迁移 {} 个全局包至 Node {}",
+        "{} {} 个全局包：{} → {}",
+        action_label,
         request.packages.len(),
+        source.version,
         target.version
     );
+
+    let mut lock_keys = vec![target.id.clone()];
+    if source.id != target.id {
+        lock_keys.push(source.id.clone());
+    }
+
     let handle = state
         .tasks
         .begin(
@@ -549,7 +578,7 @@ pub async fn start_migration(
             TaskKind::MigratePackages,
             title,
             Some(target.id.clone()),
-            vec![target.id.clone()],
+            lock_keys,
         )
         .await
         .map_err(to_err)?;
@@ -568,15 +597,20 @@ pub async fn start_migration(
 
         let h_prog = handle.clone();
         let result = migrator::execute_migration(
+            &source,
             &target,
             &request,
             &ctx,
             &sink,
             move |upd| {
+                let step_verb = match upd.current.status {
+                    nm_core::MigrationItemStatus::RemovingSource => "清理源包",
+                    _ => "迁移",
+                };
                 h_prog.emit_progress(
                     upd.completed,
                     upd.total,
-                    format!("迁移 {}", upd.current.name),
+                    format!("{step_verb} {}", upd.current.name),
                     Some(upd.current),
                 );
             },
@@ -592,17 +626,26 @@ pub async fn start_migration(
 
         match result {
             Ok(report) => {
+                let move_extra = if report.mode == MigrationMode::Move {
+                    format!("，已清理源包 {} 个", report.removed_from_source.len())
+                } else {
+                    String::new()
+                };
                 let msg = if report.cancelled {
                     format!(
-                        "迁移已取消（已完成 {} 个，失败 {} 个）",
+                        "{}已取消（成功 {} 个，失败 {} 个{}）",
+                        action_label,
                         report.succeeded.len(),
-                        report.failed.len()
+                        report.failed.len(),
+                        move_extra
                     )
                 } else {
                     format!(
-                        "迁移完成：成功 {} 个，失败 {} 个",
+                        "{}完成：成功 {} 个，失败 {} 个{}",
+                        action_label,
                         report.succeeded.len(),
-                        report.failed.len()
+                        report.failed.len(),
+                        move_extra
                     )
                 };
                 handle.finish_ok(msg, Some(report)).await;
@@ -723,25 +766,94 @@ pub async fn probe_mirrors(
 
 #[tauri::command]
 pub async fn check_package_updates(
+    app: AppHandle,
     state: State<'_, AppState>,
     version_id: Option<String>,
     registry: Option<String>,
-) -> std::result::Result<AllUpdatesCheckResult, ErrorPayload> {
+) -> std::result::Result<TaskSummary, ErrorPayload> {
     let (ctx, overview) = state.resolve_overview(false).await;
-    let target_versions: Vec<NodeVersion> = if let Some(vid) = version_id {
+    let target_versions: Vec<NodeVersion> = if let Some(ref vid) = version_id {
         let ver = overview
             .versions
             .into_iter()
-            .find(|v| v.id == vid)
-            .ok_or_else(|| to_err(NmError::NodeVersionNotFound(vid)))?;
+            .find(|v| v.id == *vid)
+            .ok_or_else(|| to_err(NmError::NodeVersionNotFound(vid.clone())))?;
         vec![ver]
     } else {
         overview.versions
     };
 
-    updates::check_updates_for_versions(&target_versions, &ctx, registry.as_deref())
+    let title = if let Some(ver) = target_versions.first().filter(|_| version_id.is_some()) {
+        format!("检查 Node {} 全局包更新", ver.version)
+    } else {
+        format!("一键检查全部 {} 个 Node 版本包更新", target_versions.len())
+    };
+
+    let handle = state
+        .tasks
+        .begin(
+            app,
+            TaskKind::CheckUpdates,
+            title,
+            version_id.clone(),
+            vec!["check-updates".to_string()],
+        )
         .await
-        .map_err(to_err)
+        .map_err(to_err)?;
+    let summary = handle.summary.clone();
+
+    tokio::spawn(async move {
+        let cancel = handle.cancel.clone();
+        let h_log = handle.clone();
+        let sink = LogSink::new(move |line| {
+            h_log.emit_log(line.stream, line.line);
+        });
+
+        let h_prog = handle.clone();
+        let result = updates::check_updates_for_versions(
+            &target_versions,
+            &ctx,
+            registry.as_deref(),
+            &sink,
+            move |upd| {
+                h_prog.emit_update_progress(
+                    upd.completed,
+                    upd.total,
+                    format!("检查 {}", upd.item.package_name),
+                    upd.item,
+                );
+            },
+            cancel,
+        )
+        .await;
+
+        match result {
+            Ok(res) => {
+                let msg = if res.total_outdated > 0 && res.total_failed > 0 {
+                    format!(
+                        "发现 {} 个包可升级，{} 个检查失败（共检查 {} 个包）",
+                        res.total_outdated, res.total_failed, res.total_checked
+                    )
+                } else if res.total_outdated > 0 {
+                    format!(
+                        "发现 {} 个全局包可升级（共检查 {} 个包）",
+                        res.total_outdated, res.total_checked
+                    )
+                } else if res.total_failed > 0 {
+                    format!(
+                        "检查完成：{} 个包检查失败，其余均为最新（共检查 {} 个包）",
+                        res.total_failed, res.total_checked
+                    )
+                } else {
+                    format!("全部 {} 个全局包均为最新版本", res.total_checked)
+                };
+                handle.finish_ok_updates(msg, res).await;
+            }
+            Err(err) => handle.finish_err(err).await,
+        }
+    });
+
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -867,6 +979,87 @@ pub async fn upgrade_packages(
                 };
                 handle.finish_ok_full(msg, None, Some(report)).await;
             }
+            Err(err) => handle.finish_err(err).await,
+        }
+    });
+
+    Ok(summary)
+}
+
+#[tauri::command]
+pub async fn get_manager_installer_options(
+    state: State<'_, AppState>,
+) -> std::result::Result<Vec<ManagerInstallerOption>, ErrorPayload> {
+    let (ctx, _) = state.resolve_overview(false).await;
+    Ok(manager_installer::list_installer_options(&ctx))
+}
+
+#[tauri::command]
+pub async fn install_node_manager(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    manager: ManagerInstallerKind,
+) -> std::result::Result<TaskSummary, ErrorPayload> {
+    // Force a fresh environment scan so we strictly enforce single-manager anti-conflict protection
+    let (ctx, overview) = state.resolve_overview(true).await;
+    manager_installer::ensure_no_existing_provider(&overview).map_err(to_err)?;
+
+    if !manager_installer::is_manager_supported_on_os(manager, &ctx.os) {
+        return Err(to_err(NmError::UnsupportedOperation(format!(
+            "{} 不支持当前操作系统 ({})",
+            manager.display_name(&ctx.os),
+            ctx.os
+        ))));
+    }
+
+    let display_name = manager.display_name(&ctx.os);
+    let title = format!("一键安装 Node 版本管理器 ({display_name})");
+
+    // Global exclusive lock ensures two manager installations can never run concurrently
+    let handle = state
+        .tasks
+        .begin(
+            app,
+            TaskKind::InstallManager,
+            title,
+            None,
+            vec!["install-node-manager".to_string()],
+        )
+        .await
+        .map_err(to_err)?;
+    let summary = handle.summary.clone();
+
+    let discovery = state.registry.clone();
+    let env_cache = state.env_cache.clone();
+    let config = state.config.clone();
+
+    tokio::spawn(async move {
+        let cancel = handle.cancel.clone();
+        let h_log = handle.clone();
+        let sink = LogSink::new(move |line| {
+            h_log.emit_log(line.stream, line.line);
+        });
+
+        let h_prog = handle.clone();
+        let result = manager_installer::install_node_manager(
+            manager,
+            &ctx,
+            &sink,
+            move |upd| {
+                h_prog.emit_progress(upd.completed, upd.total, upd.label, None);
+            },
+            cancel,
+        )
+        .await;
+
+        // Re-scan environment so the newly installed manager is detected immediately
+        let fresh_cfg = config.read().await.clone();
+        let fresh_ctx = EnvContext::resolve(fresh_cfg).await;
+        let fresh_overview = discovery.discover_environment(&fresh_ctx).await;
+        *env_cache.write().await = Some((fresh_ctx, fresh_overview));
+
+        match result {
+            Ok(msg) => handle.finish_ok(msg, None).await,
             Err(err) => handle.finish_err(err).await,
         }
     });

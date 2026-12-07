@@ -216,7 +216,7 @@ impl DiscoveryRegistry {
 
         if detected_providers.is_empty() {
             warnings.push(
-                "未自动探测到 nvm、fnm、Homebrew 或系统 Node。你可以安装 fnm/nvm，或在设置中手动指定管理器路径。"
+                "未自动探测到 nvm、fnm、Homebrew 或系统 Node。你可以点击“一键安装管理器”选择一个版本管理器安装，或在设置中手动指定已有路径。"
                     .to_string(),
             );
         }

@@ -1,6 +1,7 @@
 pub mod config;
 pub mod env;
 pub mod error;
+pub mod manager_installer;
 pub mod mirrors;
 pub mod models;
 pub mod npm;

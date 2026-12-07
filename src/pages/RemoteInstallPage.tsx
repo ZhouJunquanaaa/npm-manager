@@ -9,11 +9,16 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Wrench,
 } from "lucide-react";
 import clsx from "clsx";
 import { api, parseError } from "../api/tauri";
 import { useAppStore } from "../store/useAppStore";
-import type { MigrationVersionStrategy, RemoteNodeRelease } from "../types";
+import type {
+  MigrationMode,
+  MigrationVersionStrategy,
+  RemoteNodeRelease,
+} from "../types";
 import { NODE_MIRROR_PRESETS } from "../utils/format";
 
 type ReleaseTab = "lts" | "latestMajor" | "security" | "all";
@@ -25,7 +30,19 @@ export function RemoteInstallPage() {
   const loadingRemote = useAppStore((s) => s.loadingRemote);
   const remoteError = useAppStore((s) => s.remoteError);
   const loadRemoteReleases = useAppStore((s) => s.loadRemoteReleases);
+  const tasks = useAppStore((s) => s.tasks);
+  const setInstallManagerModalOpen = useAppStore(
+    (s) => s.setInstallManagerModalOpen,
+  );
   const pushToast = useAppStore((s) => s.pushToast);
+
+  const hasNoManager =
+    overview !== null &&
+    overview.providers.length === 0 &&
+    overview.versions.length === 0;
+  const installingManager = tasks.some(
+    (t) => t.kind === "installManager" && t.status === "running",
+  );
 
   const writableProviders = useMemo(
     () =>
@@ -45,6 +62,9 @@ export function RemoteInstallPage() {
   const [migrateSourceId, setMigrateSourceId] = useState<string>("");
   const [migrateStrategy, setMigrateStrategy] =
     useState<MigrationVersionStrategy>(config.defaultMigrationStrategy);
+  const [migrateMode, setMigrateMode] = useState<MigrationMode>(
+    config.defaultMigrationMode ?? "copy",
+  );
   const [installingVersion, setInstallingVersion] = useState<string | null>(
     null,
   );
@@ -155,6 +175,7 @@ export function RemoteInstallPage() {
         migrateFromVersionId:
           autoMigrate && migrateSourceId ? migrateSourceId : null,
         migrationStrategy: autoMigrate ? migrateStrategy : null,
+        migrationMode: autoMigrate ? migrateMode : null,
       });
     } catch (err) {
       const parsed = parseError(err);
@@ -238,9 +259,28 @@ export function RemoteInstallPage() {
                 ))}
               </select>
             ) : (
-              <span className="text-xs text-rose-600 dark:text-rose-400">
-                未检测到可写入的版本管理器（请先安装 nvm 或 fnm）
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs text-rose-600 dark:text-rose-400">
+                  {hasNoManager
+                    ? "未检测到任何 Node 环境或版本管理器"
+                    : "未检测到可写入的版本管理器（仅检测到只读系统 Node）"}
+                </span>
+                {hasNoManager && (
+                  <button
+                    type="button"
+                    disabled={installingManager}
+                    onClick={() => setInstallManagerModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors disabled:opacity-60"
+                  >
+                    {installingManager ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Wrench className="w-3.5 h-3.5" />
+                    )}
+                    {installingManager ? "安装中..." : "一键安装管理器"}
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
@@ -280,6 +320,17 @@ export function RemoteInstallPage() {
                       {v.version} ({v.providerId}) · {v.packageCount} 个包
                     </option>
                   ))}
+                </select>
+
+                <select
+                  value={migrateMode}
+                  onChange={(e) =>
+                    setMigrateMode(e.target.value as MigrationMode)
+                  }
+                  className="px-2.5 py-1 rounded-lg text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="copy">复制（保留源版本包）</option>
+                  <option value="move">剪切（迁移后卸载源包）</option>
                 </select>
 
                 <select

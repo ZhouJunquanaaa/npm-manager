@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-core:
+    name: Rust Core Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run nm-core tests
+        run: cargo test -p nm-core
+
+  build-frontend:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+  build-tauri:
+    name: Tauri Desktop Build (${{ matrix.platform }})
+    needs: [test-core, build-frontend]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-aarch64
+            os: macos-latest
+          - platform: ubuntu-22.04
+            os: ubuntu-22.04
+          - platform: windows-latest
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Linux Tauri dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - name: Build macOS dmg
+        if: matrix.os == 'macos-latest'
+        run: npm run tauri build -- --bundles dmg
+      - name: Build Windows exe
+        if: matrix.os == 'windows-latest'
+        run: npm run tauri build -- --bundles nsis
+      - name: Build Linux deb
+        if: matrix.os == 'ubuntu-22.04'
+        run: npm run tauri build -- --bundles deb

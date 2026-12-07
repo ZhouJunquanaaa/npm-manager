@@ -1,0 +1,316 @@
+import { useEffect, useState } from "react";
+import { CheckCircle2, FolderSearch, RefreshCw, Save } from "lucide-react";
+import clsx from "clsx";
+import { useAppStore } from "../store/useAppStore";
+import type { AppConfig, MigrationVersionStrategy } from "../types";
+import {
+  NODE_MIRROR_PRESETS,
+  NPM_REGISTRY_PRESETS,
+  providerBadgeStyle,
+} from "../utils/format";
+
+export function SettingsPage() {
+  const config = useAppStore((s) => s.config);
+  const overview = useAppStore((s) => s.overview);
+  const scanning = useAppStore((s) => s.scanning);
+  const saveConfig = useAppStore((s) => s.saveConfig);
+  const refreshEnvironment = useAppStore((s) => s.refreshEnvironment);
+
+  const [draft, setDraft] = useState<AppConfig>(config);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setDraft(config);
+  }, [config]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await saveConfig({
+        ...draft,
+        nodeMirror: draft.nodeMirror.trim() || "https://nodejs.org/dist",
+        npmRegistry: draft.npmRegistry?.trim() || null,
+        customNvmDir: draft.customNvmDir?.trim() || null,
+        customFnmDir: draft.customFnmDir?.trim() || null,
+        customBrewPrefix: draft.customBrewPrefix?.trim() || null,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="h-full overflow-y-auto p-6 space-y-6 max-w-4xl">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            环境诊断与设置
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            配置 Node/npm 镜像源、默认迁移策略、外观主题与自定义管理器探测路径
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void handleSave()}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors disabled:opacity-50"
+        >
+          <Save className="w-3.5 h-3.5" />
+          保存设置
+        </button>
+      </div>
+
+      {/* Mirrors & Registry */}
+      <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          镜像源与网络配置
+        </h3>
+
+        <div className="space-y-2">
+          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+            Node.js 下载与版本目录镜像源
+          </label>
+          <div className="flex flex-wrap gap-2 mb-1.5">
+            {NODE_MIRROR_PRESETS.map((preset) => (
+              <button
+                key={preset.url}
+                type="button"
+                onClick={() => setDraft({ ...draft, nodeMirror: preset.url })}
+                className={clsx(
+                  "px-2.5 py-1 rounded-lg text-xs border transition-colors",
+                  draft.nodeMirror === preset.url
+                    ? "bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-medium"
+                    : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800",
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            value={draft.nodeMirror}
+            onChange={(e) => setDraft({ ...draft, nodeMirror: e.target.value })}
+            placeholder="https://nodejs.org/dist"
+            className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+            默认 npm Registry（留空则继承系统 ~/.npmrc）
+          </label>
+          <div className="flex flex-wrap gap-2 mb-1.5">
+            {NPM_REGISTRY_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    npmRegistry: preset.url || null,
+                  })
+                }
+                className={clsx(
+                  "px-2.5 py-1 rounded-lg text-xs border transition-colors",
+                  (draft.npmRegistry ?? "") === preset.url
+                    ? "bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-medium"
+                    : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800",
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            value={draft.npmRegistry ?? ""}
+            onChange={(e) =>
+              setDraft({ ...draft, npmRegistry: e.target.value || null })
+            }
+            placeholder="留空继承 ~/.npmrc，或输入 https://registry.npmmirror.com"
+            className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          />
+        </div>
+      </section>
+
+      {/* Preferences */}
+      <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+            默认包迁移版本策略
+          </label>
+          <select
+            value={draft.defaultMigrationStrategy}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                defaultMigrationStrategy: e.target
+                  .value as MigrationVersionStrategy,
+              })
+            }
+            className="w-full px-3 py-2 rounded-lg text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+          >
+            <option value="latest">安装最新版 (@latest 推荐)</option>
+            <option value="exact">锁定原版本号 (@x.y.z)</option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+            外观主题
+          </label>
+          <div className="flex gap-2">
+            {(
+              [
+                ["system", "跟随系统"],
+                ["light", "浅色"],
+                ["dark", "深色"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setDraft({ ...draft, theme: val })}
+                className={clsx(
+                  "flex-1 py-2 rounded-lg text-xs font-medium border transition-colors",
+                  draft.theme === val
+                    ? "bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                    : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Custom path overrides */}
+      <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <FolderSearch className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            自定义路径覆盖（可选）
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            默认情况下会自动探测标准安装位置；仅当你将管理器安装在非常规目录时才需要填写。
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              自定义 nvm 目录 (NVM_DIR / NVM_HOME)
+            </label>
+            <input
+              type="text"
+              value={draft.customNvmDir ?? ""}
+              onChange={(e) =>
+                setDraft({ ...draft, customNvmDir: e.target.value || null })
+              }
+              placeholder="留空自动探测（例如 ~/.nvm 或 C:\nvm）"
+              className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              自定义 fnm 数据目录 (FNM_DIR)
+            </label>
+            <input
+              type="text"
+              value={draft.customFnmDir ?? ""}
+              onChange={(e) =>
+                setDraft({ ...draft, customFnmDir: e.target.value || null })
+              }
+              placeholder="留空自动探测（例如 ~/Library/Application Support/fnm）"
+              className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              自定义 Homebrew Prefix (macOS / Linux)
+            </label>
+            <input
+              type="text"
+              value={draft.customBrewPrefix ?? ""}
+              onChange={(e) =>
+                setDraft({ ...draft, customBrewPrefix: e.target.value || null })
+              }
+              placeholder="留空自动探测（例如 /opt/homebrew 或 /usr/local）"
+              className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Diagnostics */}
+      <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            自动探索诊断信息
+          </h3>
+          <button
+            type="button"
+            disabled={scanning}
+            onClick={() => void refreshEnvironment(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            <RefreshCw className={clsx("w-3 h-3", scanning && "animate-spin")} />
+            立即重新探索
+          </button>
+        </div>
+
+        {overview ? (
+          <div className="space-y-2.5 text-xs">
+            {overview.providers.map((p) => (
+              <div
+                key={p.id}
+                className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-1"
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className={clsx(
+                      "px-2 py-0.5 rounded border text-[11px] font-medium",
+                      providerBadgeStyle(p.kind),
+                    )}
+                  >
+                    {p.displayName}
+                  </span>
+                  {p.isPrimary && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                      <CheckCircle2 className="w-3 h-3" />
+                      主管理器
+                    </span>
+                  )}
+                  <span className="text-slate-500">
+                    已发现 {p.versionCount} 个版本
+                  </span>
+                </div>
+                <p className="font-mono text-[11px] text-slate-600 dark:text-slate-400 break-all">
+                  根目录：{p.rootDir}
+                </p>
+                {p.executablePath && (
+                  <p className="font-mono text-[11px] text-slate-500 break-all">
+                    执行入口：{p.executablePath}
+                  </p>
+                )}
+                {p.notes.map((n, i) => (
+                  <p key={i} className="text-[11px] text-amber-600 dark:text-amber-400">
+                    注：{n}
+                  </p>
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-400">暂无诊断数据</p>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,170 @@
+import {
+  ArrowLeftRight,
+  Download,
+  Globe,
+  HardDrive,
+  Hexagon,
+  Package,
+  RefreshCw,
+  Settings,
+} from "lucide-react";
+import clsx from "clsx";
+import { useAppStore } from "../store/useAppStore";
+import type { PageId } from "../types";
+import { osDisplayName, providerBadgeStyle } from "../utils/format";
+
+const NAV_ITEMS: { id: PageId; label: string; icon: typeof HardDrive }[] = [
+  { id: "versions", label: "Node 版本管理", icon: HardDrive },
+  { id: "packages", label: "全局 npm 包", icon: Package },
+  { id: "install", label: "获取与安装", icon: Download },
+  { id: "migrate", label: "一键迁移包", icon: ArrowLeftRight },
+  { id: "mirrors", label: "镜像源配置", icon: Globe },
+  { id: "settings", label: "环境与设置", icon: Settings },
+];
+
+export function Sidebar() {
+  const activePage = useAppStore((s) => s.activePage);
+  const setActivePage = useAppStore((s) => s.setActivePage);
+  const overview = useAppStore((s) => s.overview);
+  const scanning = useAppStore((s) => s.scanning);
+  const refreshEnvironment = useAppStore((s) => s.refreshEnvironment);
+  const updatesByVersion = useAppStore((s) => s.updatesByVersion);
+
+  const totalOutdated = Object.values(updatesByVersion).reduce(
+    (sum, verMap) =>
+      sum + Object.values(verMap).filter((item) => item.hasUpdate).length,
+    0,
+  );
+
+  const primaryProvider = overview?.providers.find((p) => p.isPrimary) ?? null;
+
+  return (
+    <aside className="w-60 shrink-0 flex flex-col border-r border-slate-200/80 dark:border-slate-800/90 bg-white/90 dark:bg-slate-900/90 select-none">
+      {/* Brand header */}
+      <div className="px-4 pt-5 pb-4 flex items-center gap-2.5 border-b border-slate-200/70 dark:border-slate-800/80">
+        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-sm shadow-emerald-600/20">
+          <Hexagon className="w-5 h-5 stroke-[2.2]" />
+        </div>
+        <div className="min-w-0">
+          <h1 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+            Node &amp; npm Manager
+          </h1>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            {overview
+              ? `${osDisplayName(overview.os)} · ${overview.arch}`
+              : "正在探测本地环境..."}
+          </p>
+        </div>
+      </div>
+
+      {/* Auto-detected primary manager card */}
+      <div className="px-3 pt-3">
+        <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/60 p-3">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              主版本管理器
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshEnvironment(true)}
+              disabled={scanning}
+              title="重新扫描本地环境"
+              className="p-1 rounded-md text-slate-500 hover:text-emerald-600 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={clsx("w-3.5 h-3.5", scanning && "animate-spin")} />
+            </button>
+          </div>
+          {primaryProvider ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span
+                  className={clsx(
+                    "inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-md border",
+                    providerBadgeStyle(primaryProvider.kind),
+                  )}
+                >
+                  {primaryProvider.displayName}
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {overview?.versions.length ?? 0} 个版本
+                </span>
+              </div>
+              <p
+                className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate"
+                title={primaryProvider.rootDir}
+              >
+                {primaryProvider.rootDir}
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {scanning ? "扫描中..." : "未探测到管理器"}
+            </p>
+          )}
+          {overview?.activeNodeVersion && (
+            <div className="mt-2 pt-2 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between text-[11px]">
+              <span className="text-slate-500 dark:text-slate-400">当前生效</span>
+              <span className="font-mono font-medium text-emerald-700 dark:text-emerald-400">
+                {overview.activeNodeVersion}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Navigation */}
+      <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = activePage === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActivePage(item.id)}
+              className={clsx(
+                "w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-all",
+                active
+                  ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 shadow-xs"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100",
+              )}
+            >
+              <Icon
+                className={clsx(
+                  "w-4 h-4 shrink-0",
+                  active
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-slate-400 dark:text-slate-500",
+                )}
+              />
+              <span className="truncate flex-1 text-left">{item.label}</span>
+              {item.id === "packages" && totalOutdated > 0 && (
+                <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                  {totalOutdated}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Discovered providers summary footer */}
+      <div className="px-4 py-3 border-t border-slate-200/70 dark:border-slate-800/80">
+        <div className="flex flex-wrap gap-1.5">
+          {overview?.providers.map((p) => (
+            <span
+              key={p.id}
+              title={`${p.displayName} (${p.versionCount} 个版本)\n${p.rootDir}`}
+              className={clsx(
+                "text-[10px] px-1.5 py-0.5 rounded border font-medium",
+                providerBadgeStyle(p.kind),
+              )}
+            >
+              {p.displayName} ({p.versionCount})
+            </span>
+          ))}
+        </div>
+      </div>
+    </aside>
+  );
+}

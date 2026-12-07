@@ -1,0 +1,366 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderKind {
+    Nvm,
+    Fnm,
+    Brew,
+    System,
+}
+
+impl ProviderKind {
+    pub fn priority(&self) -> u8 {
+        match self {
+            ProviderKind::Fnm => 10,
+            ProviderKind::Nvm => 10,
+            ProviderKind::Brew => 30,
+            ProviderKind::System => 40,
+        }
+    }
+
+    pub fn id_str(&self) -> &'static str {
+        match self {
+            ProviderKind::Nvm => "nvm",
+            ProviderKind::Fnm => "fnm",
+            ProviderKind::Brew => "brew",
+            ProviderKind::System => "system",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NodeInstallMode {
+    ExactSemver,
+    MajorFormula,
+    None,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCapabilities {
+    pub can_install_node: bool,
+    pub can_uninstall_node: bool,
+    pub can_set_default: bool,
+    pub install_mode: NodeInstallMode,
+    pub supports_mirror: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedProvider {
+    pub id: String,
+    pub kind: ProviderKind,
+    pub display_name: String,
+    pub root_dir: PathBuf,
+    pub executable_path: Option<PathBuf>,
+    pub is_primary: bool,
+    pub version_count: usize,
+    pub capabilities: ProviderCapabilities,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeVersion {
+    pub id: String,
+    pub provider_id: String,
+    pub provider_kind: ProviderKind,
+    pub version: String,
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+    pub lts_name: Option<String>,
+    pub is_default: bool,
+    pub is_active: bool,
+    pub formula_name: Option<String>,
+    pub install_dir: PathBuf,
+    pub bin_dir: PathBuf,
+    pub node_binary: PathBuf,
+    pub npm_binary: Option<PathBuf>,
+    pub npm_cli_js: Option<PathBuf>,
+    pub global_node_modules: PathBuf,
+    pub is_shared_global_prefix: bool,
+    pub package_count: usize,
+    pub total_package_count: usize,
+    pub disk_size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NpmPackage {
+    pub name: String,
+    pub version: String,
+    pub description: Option<String>,
+    pub homepage: Option<String>,
+    pub bins: Vec<String>,
+    pub path: PathBuf,
+    pub is_builtin: bool,
+    pub is_symlink: bool,
+    pub symlink_target: Option<PathBuf>,
+    pub is_scoped: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentOverview {
+    pub os: String,
+    pub arch: String,
+    pub providers: Vec<DetectedProvider>,
+    pub primary_provider_id: Option<String>,
+    pub versions: Vec<NodeVersion>,
+    pub active_node_path: Option<PathBuf>,
+    pub active_node_version: Option<String>,
+    pub npmrc_prefix_override: Option<PathBuf>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteNodeRelease {
+    pub version: String,
+    pub major: u64,
+    pub minor: u64,
+    pub patch: u64,
+    pub date: String,
+    pub lts: Option<String>,
+    pub npm: Option<String>,
+    pub v8: Option<String>,
+    pub security: bool,
+    pub available_for_platform: bool,
+    pub is_installed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum MigrationVersionStrategy {
+    #[default]
+    Latest,
+    Exact,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationPackageItem {
+    pub name: String,
+    pub source_version: String,
+    pub target_version: Option<String>,
+    pub is_builtin: bool,
+    pub is_symlink: bool,
+    pub symlink_target: Option<PathBuf>,
+    pub recommended_selected: bool,
+    pub skip_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationPlan {
+    pub source_version_id: String,
+    pub target_version_id: String,
+    pub source_label: String,
+    pub target_label: String,
+    pub items: Vec<MigrationPackageItem>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationSelectedPackage {
+    pub name: String,
+    pub source_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationRequest {
+    pub source_version_id: String,
+    pub target_version_id: String,
+    pub packages: Vec<MigrationSelectedPackage>,
+    pub strategy: MigrationVersionStrategy,
+    pub registry: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MigrationItemStatus {
+    Pending,
+    Installing,
+    Success,
+    Failed,
+    Skipped,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationItemResult {
+    pub name: String,
+    pub spec: String,
+    pub status: MigrationItemStatus,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationReport {
+    pub source_version_id: String,
+    pub target_version_id: String,
+    pub succeeded: Vec<String>,
+    pub failed: Vec<MigrationItemResult>,
+    pub cancelled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallNodeRequest {
+    pub provider_id: String,
+    pub version: String,
+    pub mirror: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogStream {
+    Stdout,
+    Stderr,
+    System,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogLine {
+    pub stream: LogStream,
+    pub line: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfig {
+    pub node_mirror: String,
+    pub npm_registry: Option<String>,
+    pub custom_nvm_dir: Option<PathBuf>,
+    pub custom_fnm_dir: Option<PathBuf>,
+    pub custom_brew_prefix: Option<PathBuf>,
+    pub default_migration_strategy: MigrationVersionStrategy,
+    pub theme: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MirrorTarget {
+    Npm,
+    Nvm,
+    Fnm,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorStatusItem {
+    pub target: MirrorTarget,
+    pub current_url: String,
+    pub is_official_default: bool,
+    pub source_description: String,
+    pub config_path: Option<PathBuf>,
+    pub detected_installed: bool,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorStatusOverview {
+    pub npm: MirrorStatusItem,
+    pub nvm: MirrorStatusItem,
+    pub fnm: MirrorStatusItem,
+    pub shell_rc_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorLatencyResult {
+    pub url: String,
+    pub ok: bool,
+    pub latency_ms: Option<u64>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateKind {
+    UpToDate,
+    Patch,
+    Minor,
+    Major,
+    Prerelease,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageUpdateInfo {
+    pub name: String,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub has_update: bool,
+    pub update_kind: UpdateKind,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionUpdateCheckResult {
+    pub version_id: String,
+    pub version: String,
+    pub provider_id: String,
+    pub checked_count: usize,
+    pub outdated_count: usize,
+    pub packages: Vec<PackageUpdateInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AllUpdatesCheckResult {
+    pub total_checked: usize,
+    pub total_outdated: usize,
+    pub registry_used: String,
+    pub versions: Vec<VersionUpdateCheckResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpgradeTargetGroup {
+    pub version_id: String,
+    pub packages: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpgradeItemResult {
+    pub version_id: String,
+    pub version_label: String,
+    pub name: String,
+    pub status: MigrationItemStatus,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpgradeReport {
+    pub succeeded: Vec<UpgradeItemResult>,
+    pub failed: Vec<UpgradeItemResult>,
+    pub cancelled: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            node_mirror: "https://nodejs.org/dist".to_string(),
+            npm_registry: None,
+            custom_nvm_dir: None,
+            custom_fnm_dir: None,
+            custom_brew_prefix: None,
+            default_migration_strategy: MigrationVersionStrategy::Latest,
+            theme: "system".to_string(),
+        }
+    }
+}

@@ -1,0 +1,519 @@
+import { create } from "zustand";
+import { api, parseError } from "../api/tauri";
+import type {
+  AppConfig,
+  EnvironmentOverview,
+  MirrorStatusOverview,
+  NpmPackage,
+  PackageUpdateInfo,
+  PageId,
+  RemoteNodeRelease,
+  TaskEvent,
+  TaskRecord,
+} from "../types";
+
+export interface ToastItem {
+  id: string;
+  kind: "success" | "error" | "info";
+  title: string;
+  detail?: string | null;
+}
+
+interface AppStoreState {
+  activePage: PageId;
+  overview: EnvironmentOverview | null;
+  scanning: boolean;
+  config: AppConfig;
+  selectedProviderFilter: string; // "all" or provider.id
+  selectedVersionId: string | null;
+  packagesByVersion: Record<string, NpmPackage[]>;
+  loadingPackagesFor: string | null;
+  updatesByVersion: Record<string, Record<string, PackageUpdateInfo>>;
+  checkingUpdatesFor: string | null; // versionId or "all"
+  lastUpdateCheckRegistry: string | null;
+  upgradingKeys: Record<string, boolean>; // `${versionId}:${pkgName}`
+  mirrorStatus: MirrorStatusOverview | null;
+  loadingMirrors: boolean;
+  diskSizes: Record<string, number>;
+  remoteReleases: RemoteNodeRelease[];
+  loadingRemote: boolean;
+  remoteError: string | null;
+  tasks: TaskRecord[];
+  activeTaskId: string | null;
+  drawerOpen: boolean;
+  migrationPrefill: { sourceId?: string; targetId?: string } | null;
+  toasts: ToastItem[];
+
+  setActivePage: (page: PageId) => void;
+  setSelectedProviderFilter: (filter: string) => void;
+  setSelectedVersionId: (versionId: string | null) => void;
+  setDrawerOpen: (open: boolean) => void;
+  setActiveTaskId: (taskId: string | null) => void;
+  clearCompletedTasks: () => void;
+  openPackagesForVersion: (versionId: string) => void;
+  openMigrateForVersion: (sourceId?: string, targetId?: string) => void;
+
+  pushToast: (toast: Omit<ToastItem, "id">) => void;
+  dismissToast: (id: string) => void;
+
+  initApp: () => Promise<void>;
+  refreshEnvironment: (force?: boolean) => Promise<void>;
+  loadPackages: (versionId: string) => Promise<void>;
+  checkVersionUpdates: (versionId: string) => Promise<void>;
+  checkAllUpdates: () => Promise<void>;
+  loadMirrorStatus: () => Promise<void>;
+  loadDiskSize: (versionId: string) => Promise<number | null>;
+  loadRemoteReleases: (forceRefresh?: boolean, mirror?: string) => Promise<void>;
+  saveConfig: (config: AppConfig) => Promise<void>;
+  handleTaskEvent: (event: TaskEvent) => void;
+}
+
+const DEFAULT_CONFIG: AppConfig = {
+  nodeMirror: "https://nodejs.org/dist",
+  npmRegistry: null,
+  customNvmDir: null,
+  customFnmDir: null,
+  customBrewPrefix: null,
+  defaultMigrationStrategy: "latest",
+  theme: "system",
+};
+
+export const useAppStore = create<AppStoreState>((set, get) => ({
+  activePage: "versions",
+  overview: null,
+  scanning: false,
+  config: DEFAULT_CONFIG,
+  selectedProviderFilter: "all",
+  selectedVersionId: null,
+  packagesByVersion: {},
+  loadingPackagesFor: null,
+  updatesByVersion: {},
+  checkingUpdatesFor: null,
+  lastUpdateCheckRegistry: null,
+  upgradingKeys: {},
+  mirrorStatus: null,
+  loadingMirrors: false,
+  diskSizes: {},
+  remoteReleases: [],
+  loadingRemote: false,
+  remoteError: null,
+  tasks: [],
+  activeTaskId: null,
+  drawerOpen: false,
+  migrationPrefill: null,
+  toasts: [],
+
+  setActivePage: (page) => set({ activePage: page }),
+  setSelectedProviderFilter: (filter) => set({ selectedProviderFilter: filter }),
+  setSelectedVersionId: (versionId) => set({ selectedVersionId: versionId }),
+  setDrawerOpen: (open) => set({ drawerOpen: open }),
+  setActiveTaskId: (taskId) => set({ activeTaskId: taskId }),
+
+  clearCompletedTasks: () =>
+    set((s) => {
+      const remaining = s.tasks.filter((t) => t.status === "running");
+      return {
+        tasks: remaining,
+        activeTaskId:
+          remaining.find((t) => t.id === s.activeTaskId)?.id ??
+          remaining[0]?.id ??
+          null,
+      };
+    }),
+
+  openPackagesForVersion: (versionId) => {
+    set({ selectedVersionId: versionId, activePage: "packages" });
+    void get().loadPackages(versionId);
+  },
+
+  openMigrateForVersion: (sourceId, targetId) => {
+    set({
+      migrationPrefill: { sourceId, targetId },
+      activePage: "migrate",
+    });
+  },
+
+  pushToast: (toast) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    set((s) => ({ toasts: [...s.toasts.slice(-3), { ...toast, id }] }));
+    setTimeout(() => {
+      get().dismissToast(id);
+    }, 5200);
+  },
+
+  dismissToast: (id) =>
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+  initApp: async () => {
+    try {
+      const cfg = await api.getConfig();
+      set({ config: cfg });
+    } catch {
+      // ignore fallback to default
+    }
+    await get().refreshEnvironment(true);
+    void get().loadMirrorStatus();
+  },
+
+  refreshEnvironment: async (force = true) => {
+    set({ scanning: true });
+    try {
+      const overview = await api.scanEnvironment(force);
+      const currentSelected = get().selectedVersionId;
+      const validSelected =
+        currentSelected && overview.versions.some((v) => v.id === currentSelected)
+          ? currentSelected
+          : overview.versions.find((v) => v.isActive)?.id ??
+            overview.versions.find((v) => v.isDefault)?.id ??
+            overview.versions[0]?.id ??
+            null;
+
+      set({
+        overview,
+        selectedVersionId: validSelected,
+        scanning: false,
+      });
+
+      // Refresh currently open package list if applicable
+      if (validSelected && get().activePage === "packages") {
+        void get().loadPackages(validSelected);
+      }
+    } catch (err) {
+      const parsed = parseError(err);
+      set({ scanning: false });
+      get().pushToast({
+        kind: "error",
+        title: "环境探测失败",
+        detail: parsed.message,
+      });
+    }
+  },
+
+  loadPackages: async (versionId) => {
+    set({ loadingPackagesFor: versionId });
+    try {
+      const pkgs = await api.listPackages(versionId);
+      set((s) => ({
+        packagesByVersion: { ...s.packagesByVersion, [versionId]: pkgs },
+        loadingPackagesFor:
+          s.loadingPackagesFor === versionId ? null : s.loadingPackagesFor,
+      }));
+    } catch (err) {
+      const parsed = parseError(err);
+      set((s) => ({
+        loadingPackagesFor:
+          s.loadingPackagesFor === versionId ? null : s.loadingPackagesFor,
+      }));
+      get().pushToast({
+        kind: "error",
+        title: "加载全局包列表失败",
+        detail: parsed.message,
+      });
+    }
+  },
+
+  checkVersionUpdates: async (versionId) => {
+    set({ checkingUpdatesFor: versionId });
+    try {
+      const res = await api.checkPackageUpdates(
+        versionId,
+        get().config.npmRegistry,
+      );
+      const nextUpdates = { ...get().updatesByVersion };
+      for (const verRes of res.versions) {
+        const map: Record<string, PackageUpdateInfo> = {};
+        for (const item of verRes.packages) {
+          map[item.name] = item;
+        }
+        nextUpdates[verRes.versionId] = map;
+      }
+      set({
+        updatesByVersion: nextUpdates,
+        lastUpdateCheckRegistry: res.registryUsed,
+        checkingUpdatesFor: null,
+      });
+      get().pushToast({
+        kind: res.totalOutdated > 0 ? "info" : "success",
+        title:
+          res.totalOutdated > 0
+            ? `发现 ${res.totalOutdated} 个全局包可升级`
+            : "所有全局包均为最新版本",
+        detail: `已检查 ${res.totalChecked} 个包（源：${res.registryUsed}）`,
+      });
+    } catch (err) {
+      const parsed = parseError(err);
+      set({ checkingUpdatesFor: null });
+      get().pushToast({
+        kind: "error",
+        title: "检查更新失败",
+        detail: parsed.message,
+      });
+    }
+  },
+
+  checkAllUpdates: async () => {
+    set({ checkingUpdatesFor: "all" });
+    try {
+      const res = await api.checkPackageUpdates(null, get().config.npmRegistry);
+      const nextUpdates: Record<string, Record<string, PackageUpdateInfo>> = {};
+      for (const verRes of res.versions) {
+        const map: Record<string, PackageUpdateInfo> = {};
+        for (const item of verRes.packages) {
+          map[item.name] = item;
+        }
+        nextUpdates[verRes.versionId] = map;
+      }
+      set({
+        updatesByVersion: nextUpdates,
+        lastUpdateCheckRegistry: res.registryUsed,
+        checkingUpdatesFor: null,
+      });
+      const outdatedVersions = res.versions.filter(
+        (v) => v.outdatedCount > 0,
+      ).length;
+      get().pushToast({
+        kind: res.totalOutdated > 0 ? "info" : "success",
+        title:
+          res.totalOutdated > 0
+            ? `共发现 ${res.totalOutdated} 个包可升级（涉及 ${outdatedVersions} 个 Node 版本）`
+            : "所有 Node 版本的全局包均为最新版本",
+        detail: `已检查 ${res.versions.length} 个版本共 ${res.totalChecked} 个包`,
+      });
+    } catch (err) {
+      const parsed = parseError(err);
+      set({ checkingUpdatesFor: null });
+      get().pushToast({
+        kind: "error",
+        title: "全局检查更新失败",
+        detail: parsed.message,
+      });
+    }
+  },
+
+  loadMirrorStatus: async () => {
+    set({ loadingMirrors: true });
+    try {
+      const status = await api.getMirrorStatus();
+      set({ mirrorStatus: status, loadingMirrors: false });
+    } catch {
+      set({ loadingMirrors: false });
+    }
+  },
+
+  loadDiskSize: async (versionId) => {
+    const existing = get().diskSizes[versionId];
+    if (existing !== undefined) return existing;
+    try {
+      const bytes = await api.getVersionDiskSize(versionId);
+      set((s) => ({ diskSizes: { ...s.diskSizes, [versionId]: bytes } }));
+      return bytes;
+    } catch {
+      return null;
+    }
+  },
+
+  loadRemoteReleases: async (forceRefresh = false, mirror) => {
+    set({ loadingRemote: true, remoteError: null });
+    try {
+      const list = await api.getRemoteReleases(forceRefresh, mirror);
+      set({ remoteReleases: list, loadingRemote: false });
+    } catch (err) {
+      const parsed = parseError(err);
+      set({
+        loadingRemote: false,
+        remoteError: `${parsed.message}${parsed.hint ? `（${parsed.hint}）` : ""}`,
+      });
+    }
+  },
+
+  saveConfig: async (nextConfig) => {
+    try {
+      const saved = await api.updateConfig(nextConfig);
+      set({ config: saved });
+      get().pushToast({
+        kind: "success",
+        title: "设置已保存",
+        detail: "新的镜像源与路径配置已生效",
+      });
+      await get().refreshEnvironment(true);
+    } catch (err) {
+      const parsed = parseError(err);
+      get().pushToast({
+        kind: "error",
+        title: "保存设置失败",
+        detail: parsed.message,
+      });
+    }
+  },
+
+  handleTaskEvent: (event) => {
+    switch (event.type) {
+      case "started": {
+        const record: TaskRecord = {
+          ...event.task,
+          logs: [],
+          progress: null,
+          migrationItems: {},
+          migrationReport: null,
+          upgradeReport: null,
+          resultMessage: null,
+          error: null,
+        };
+        set((s) => ({
+          tasks: [record, ...s.tasks.slice(0, 29)],
+          activeTaskId: record.id,
+          drawerOpen: true,
+        }));
+        break;
+      }
+
+      case "log": {
+        set((s) => ({
+          tasks: s.tasks.map((t) =>
+            t.id === event.taskId
+              ? {
+                  ...t,
+                  logs: [
+                    ...t.logs.slice(-499),
+                    { stream: event.stream, line: event.line },
+                  ],
+                }
+              : t,
+          ),
+        }));
+        break;
+      }
+
+      case "progress": {
+        set((s) => {
+          const nextUpgrading = { ...s.upgradingKeys };
+          const nextUpdates = { ...s.updatesByVersion };
+          if (event.upgradeItem) {
+            const key = `${event.upgradeItem.versionId}:${event.upgradeItem.name}`;
+            if (event.upgradeItem.status === "installing") {
+              nextUpgrading[key] = true;
+            } else {
+              delete nextUpgrading[key];
+              if (event.upgradeItem.status === "success") {
+                const verMap = nextUpdates[event.upgradeItem.versionId];
+                if (verMap && verMap[event.upgradeItem.name]) {
+                  const prev = verMap[event.upgradeItem.name];
+                  nextUpdates[event.upgradeItem.versionId] = {
+                    ...verMap,
+                    [event.upgradeItem.name]: {
+                      ...prev,
+                      currentVersion: prev.latestVersion ?? prev.currentVersion,
+                      hasUpdate: false,
+                      updateKind: "upToDate",
+                    },
+                  };
+                }
+              }
+            }
+          }
+
+          return {
+            upgradingKeys: nextUpgrading,
+            updatesByVersion: nextUpdates,
+            tasks: s.tasks.map((t) => {
+              if (t.id !== event.taskId) return t;
+              const nextItems = { ...t.migrationItems };
+              if (event.migrationItem) {
+                nextItems[event.migrationItem.name] = event.migrationItem;
+              }
+              return {
+                ...t,
+                progress: {
+                  completed: event.completed,
+                  total: event.total,
+                  label: event.label,
+                },
+                migrationItems: nextItems,
+              };
+            }),
+          };
+        });
+        break;
+      }
+
+      case "completed": {
+        const targetVersionId = get().tasks.find(
+          (t) => t.id === event.taskId,
+        )?.targetVersionId;
+        const upgradedVersionIds = new Set<string>();
+        if (event.upgradeReport) {
+          for (const item of event.upgradeReport.succeeded) {
+            upgradedVersionIds.add(item.versionId);
+          }
+        }
+        set((s) => ({
+          upgradingKeys: {},
+          tasks: s.tasks.map((t) =>
+            t.id === event.taskId
+              ? {
+                  ...t,
+                  status: "completed",
+                  resultMessage: event.message,
+                  migrationReport: event.migrationReport,
+                  upgradeReport: event.upgradeReport,
+                }
+              : t,
+          ),
+        }));
+        get().pushToast({
+          kind: "success",
+          title: "任务完成",
+          detail: event.message,
+        });
+        void get().refreshEnvironment(true);
+        if (targetVersionId) {
+          void get().loadPackages(targetVersionId);
+        }
+        for (const vid of upgradedVersionIds) {
+          void get().loadPackages(vid);
+        }
+        if (get().remoteReleases.length > 0) {
+          void get().loadRemoteReleases(false);
+        }
+        break;
+      }
+
+      case "failed": {
+        set((s) => ({
+          upgradingKeys: {},
+          tasks: s.tasks.map((t) =>
+            t.id === event.taskId
+              ? {
+                  ...t,
+                  status: "failed",
+                  error: event.error,
+                }
+              : t,
+          ),
+        }));
+        get().pushToast({
+          kind: "error",
+          title: event.error.message,
+          detail: event.error.hint,
+        });
+        void get().refreshEnvironment(true);
+        break;
+      }
+
+      case "cancelled": {
+        set((s) => ({
+          upgradingKeys: {},
+          tasks: s.tasks.map((t) =>
+            t.id === event.taskId ? { ...t, status: "cancelled" } : t,
+          ),
+        }));
+        get().pushToast({
+          kind: "info",
+          title: "任务已取消",
+        });
+        void get().refreshEnvironment(true);
+        break;
+      }
+    }
+  },
+}));

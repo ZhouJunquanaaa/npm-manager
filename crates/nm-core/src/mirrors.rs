@@ -5,15 +5,21 @@ use crate::models::{
     ProviderKind,
 };
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 pub const OFFICIAL_NPM_REGISTRY: &str = "https://registry.npmjs.org/";
 pub const OFFICIAL_NODE_MIRROR: &str = "https://nodejs.org/dist";
 
+#[cfg(unix)]
 const NVM_BLOCK_START: &str = "# >>> npm-manager nvm mirror >>>";
+#[cfg(unix)]
 const NVM_BLOCK_END: &str = "# <<< npm-manager nvm mirror <<<";
+#[cfg(unix)]
 const FNM_BLOCK_START: &str = "# >>> npm-manager fnm mirror >>>";
+#[cfg(unix)]
 const FNM_BLOCK_END: &str = "# <<< npm-manager fnm mirror <<<";
 
 pub fn validate_mirror_url(raw: &str) -> Result<String> {

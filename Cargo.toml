@@ -9,4 +9,3 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Cross-platform Node.js version & global npm package manager"

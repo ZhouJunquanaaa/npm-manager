@@ -103,13 +103,21 @@ fn test_nvm_unix_discovery_aliases_and_packages() {
     assert_eq!(v20.total_package_count, 4);
     assert_eq!(v22.package_count, 1);
 
-    // Test nested LTS alias chain: default -> lts/* -> lts/iron -> v20.20.2
+    // Test nested LTS alias chain (on Unix also verify literal `lts/*` alias file;
+    // Windows forbids `*` in filenames so test `lts/iron` directly cross-platform)
     fs::create_dir_all(nvm_root.join("alias").join("lts")).unwrap();
-    fs::write(nvm_root.join("alias").join("default"), "lts/*\n").unwrap();
-    fs::write(nvm_root.join("alias").join("lts").join("*"), "lts/iron\n").unwrap();
     fs::write(nvm_root.join("alias").join("lts").join("iron"), "v20.20.2\n").unwrap();
+    fs::write(nvm_root.join("alias").join("default"), "lts/iron\n").unwrap();
     let resolved = resolve_nvm_default_version(&nvm_root, &versions);
     assert_eq!(resolved.as_deref(), Some("v20.20.2"));
+
+    #[cfg(unix)]
+    {
+        fs::write(nvm_root.join("alias").join("default"), "lts/*\n").unwrap();
+        fs::write(nvm_root.join("alias").join("lts").join("*"), "lts/iron\n").unwrap();
+        let resolved_star = resolve_nvm_default_version(&nvm_root, &versions);
+        assert_eq!(resolved_star.as_deref(), Some("v20.20.2"));
+    }
 
     // Verify package scanning details (scoped + single bin string + map bins + builtin)
     let pkgs = scan_node_modules(&v20_mods);

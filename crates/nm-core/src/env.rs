@@ -23,6 +23,7 @@ pub struct EnvContext {
 
 impl EnvContext {
     pub async fn resolve(config: AppConfig) -> Self {
+        #[allow(unused_mut)]
         let mut env_vars: HashMap<String, String> = std::env::vars().collect();
 
         // On macOS/Linux GUI launches, PATH / NVM_DIR / FNM_DIR are often missing.

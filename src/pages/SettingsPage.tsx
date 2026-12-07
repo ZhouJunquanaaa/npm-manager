@@ -314,7 +314,7 @@ export function SettingsPage() {
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               当前版本{" "}
               <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                v{appVersion ?? "0.1.2"}
+                v{appVersion ?? "0.1.3"}
               </span>
               {" · "}
               检测到新版本后将静默下载并签名校验，重启应用即可直接生效

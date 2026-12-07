@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   CheckCircle2,
   Copy,
@@ -26,10 +27,11 @@ export function MigratePage() {
   const overview = useAppStore((s) => s.overview);
   const config = useAppStore((s) => s.config);
   const migrationPrefill = useAppStore((s) => s.migrationPrefill);
+  const clearMigrationPrefill = useAppStore((s) => s.clearMigrationPrefill);
   const tasks = useAppStore((s) => s.tasks);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const versions = overview?.versions ?? [];
+  const versions = useMemo(() => overview?.versions ?? [], [overview]);
 
   const [sourceId, setSourceId] = useState<string>("");
   const [targetId, setTargetId] = useState<string>("");
@@ -46,34 +48,83 @@ export function MigratePage() {
   const [submitting, setSubmitting] = useState(false);
   const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
 
-  // Initialize defaults / prefill
+  // Consume one-shot navigation prefill (e.g. from "迁移包" button) and clear it
+  // so subsequent manual changes to source/target are never reverted.
   useEffect(() => {
-    if (versions.length === 0) return;
-    if (migrationPrefill?.sourceId) {
+    if (versions.length === 0 || !migrationPrefill) return;
+    if (
+      migrationPrefill.sourceId &&
+      versions.some((v) => v.id === migrationPrefill.sourceId)
+    ) {
       setSourceId(migrationPrefill.sourceId);
-      if (migrationPrefill.targetId) {
+      if (
+        migrationPrefill.targetId &&
+        versions.some((v) => v.id === migrationPrefill.targetId)
+      ) {
         setTargetId(migrationPrefill.targetId);
       } else {
         const alt = versions.find((v) => v.id !== migrationPrefill.sourceId);
         if (alt) setTargetId(alt.id);
       }
-      return;
+    } else if (
+      migrationPrefill.targetId &&
+      versions.some((v) => v.id === migrationPrefill.targetId)
+    ) {
+      setTargetId(migrationPrefill.targetId);
+      const alt = versions.find((v) => v.id !== migrationPrefill.targetId);
+      if (alt) setSourceId(alt.id);
     }
+    setCurrentTaskId(null);
+    clearMigrationPrefill();
+  }, [versions, migrationPrefill, clearMigrationPrefill]);
 
-    if (!sourceId || !versions.some((v) => v.id === sourceId)) {
+  // Initialize defaults only when sourceId or targetId is unset or no longer exists
+  useEffect(() => {
+    if (versions.length === 0 || migrationPrefill) return;
+
+    let nextSource = sourceId;
+    if (!nextSource || !versions.some((v) => v.id === nextSource)) {
       const defaultSrc =
         versions.find((v) => v.packageCount > 0 && !v.isActive) ??
         versions.find((v) => v.packageCount > 0) ??
         versions[versions.length - 1];
-      setSourceId(defaultSrc.id);
+      nextSource = defaultSrc.id;
+      setSourceId(nextSource);
     }
 
     if (!targetId || !versions.some((v) => v.id === targetId)) {
       const defaultDst =
-        versions.find((v) => v.isActive) ?? versions[0];
+        versions.find((v) => v.isActive && v.id !== nextSource) ??
+        versions.find((v) => v.id !== nextSource) ??
+        versions[0];
       setTargetId(defaultDst.id);
     }
   }, [versions, migrationPrefill, sourceId, targetId]);
+
+  const handleSourceChange = (nextSource: string) => {
+    setCurrentTaskId(null);
+    if (nextSource === targetId && sourceId && sourceId !== nextSource) {
+      // Auto-swap when picking the version currently selected as target
+      setTargetId(sourceId);
+    }
+    setSourceId(nextSource);
+  };
+
+  const handleTargetChange = (nextTarget: string) => {
+    setCurrentTaskId(null);
+    if (nextTarget === sourceId && targetId && targetId !== nextTarget) {
+      // Auto-swap when picking the version currently selected as source
+      setSourceId(targetId);
+    }
+    setTargetId(nextTarget);
+  };
+
+  const handleSwapVersions = () => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    setCurrentTaskId(null);
+    setSourceId(targetId);
+    setTargetId(sourceId);
+  };
 
   // Fetch diff plan whenever source or target changes
   useEffect(() => {
@@ -218,7 +269,7 @@ export function MigratePage() {
                 </label>
                 <select
                   value={sourceId}
-                  onChange={(e) => setSourceId(e.target.value)}
+                  onChange={(e) => handleSourceChange(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                 >
                   {versions.map((v) => (
@@ -231,9 +282,15 @@ export function MigratePage() {
               </div>
 
               <div className="flex justify-center pt-4">
-                <div className="w-9 h-9 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                  <ArrowRight className="w-4 h-4" />
-                </div>
+                <button
+                  type="button"
+                  onClick={handleSwapVersions}
+                  title="点击互换源版本与目标版本"
+                  className="group w-9 h-9 rounded-full bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-600 dark:text-emerald-400 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ArrowRight className="w-4 h-4 group-hover:hidden" />
+                  <ArrowLeftRight className="w-4 h-4 hidden group-hover:block" />
+                </button>
               </div>
 
               <div className="space-y-1.5">
@@ -242,7 +299,7 @@ export function MigratePage() {
                 </label>
                 <select
                   value={targetId}
-                  onChange={(e) => setTargetId(e.target.value)}
+                  onChange={(e) => handleTargetChange(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                 >
                   {versions.map((v) => (

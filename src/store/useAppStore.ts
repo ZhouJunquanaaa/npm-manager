@@ -63,6 +63,7 @@ interface AppStoreState {
   clearCompletedTasks: () => void;
   openPackagesForVersion: (versionId: string) => void;
   openMigrateForVersion: (sourceId?: string, targetId?: string) => void;
+  clearMigrationPrefill: () => void;
 
   pushToast: (toast: Omit<ToastItem, "id">) => void;
   dismissToast: (id: string) => void;
@@ -157,6 +158,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       activePage: "migrate",
     });
   },
+
+  clearMigrationPrefill: () => set({ migrationPrefill: null }),
 
   pushToast: (toast) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

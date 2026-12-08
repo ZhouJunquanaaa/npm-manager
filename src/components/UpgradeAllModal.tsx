@@ -35,7 +35,8 @@ export function UpgradeAllModal({
     const defaults: Record<string, string> = {};
     for (const g of groups) {
       for (const p of g.packages) {
-        defaults[`${g.versionId}:${p.name}`] = getPrimaryTargetTag(p);
+        defaults[`${g.versionId}:${p.name}`] =
+          p.name === "npm" ? "latest" : getPrimaryTargetTag(p);
       }
     }
     setSelectedTags(defaults);
@@ -54,7 +55,10 @@ export function UpgradeAllModal({
           const key = `${g.versionId}:${p.name}`;
           return {
             name: p.name,
-            tag: selectedTags[key] ?? getPrimaryTargetTag(p),
+            tag:
+              p.name === "npm"
+                ? "latest"
+                : selectedTags[key] ?? getPrimaryTargetTag(p),
           };
         }),
       }));
@@ -132,7 +136,7 @@ export function UpgradeAllModal({
                           v{p.currentVersion}
                         </span>
                         <span className="text-slate-400">→</span>
-                        {p.distTags.length > 1 ? (
+                        {p.name !== "npm" && p.distTags.length > 1 ? (
                           <select
                             value={activeTag}
                             disabled={submitting}

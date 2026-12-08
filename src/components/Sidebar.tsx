@@ -208,7 +208,7 @@ export function Sidebar() {
 
         <div className="flex items-center justify-between gap-2 pt-0.5">
           <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
-            {appVersion ? `v${appVersion}` : "v0.1.4"}
+            {appVersion ? `v${appVersion}` : "v0.1.5"}
           </span>
           {appUpdate?.readyToRestart ? (
             <button

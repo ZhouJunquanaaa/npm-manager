@@ -111,6 +111,7 @@ interface ConfirmUpgradeState {
   versionId: string;
   versionLabel: string;
   pkgName: string;
+  isBuiltin: boolean;
   currentVersion: string;
   selectedTag: string;
   targetVersion: string | null;
@@ -287,15 +288,20 @@ export function PackagesPage() {
     currentVersion: string,
     upd: PackageUpdateInfo | undefined,
     chosenTag?: string,
+    isBuiltin = false,
   ) => {
     setTagMenu(null);
-    const effectiveTag =
-      chosenTag?.trim() || (upd ? getPrimaryTargetTag(upd) : "latest");
-    const distTags = upd?.distTags ?? [];
+    const effectiveTag = isBuiltin
+      ? "latest"
+      : chosenTag?.trim() || (upd ? getPrimaryTargetTag(upd) : "latest");
+    const rawDistTags = upd?.distTags ?? [];
+    const distTags = isBuiltin
+      ? rawDistTags.filter((t) => t.tag === "latest")
+      : rawDistTags;
     const matchedTag = distTags.find((t) => t.tag === effectiveTag);
     const targetVersion =
       matchedTag?.version ??
-      (upd ? getPrimaryTargetVersion(upd) : null) ??
+      (isBuiltin ? upd?.latestVersion : upd ? getPrimaryTargetVersion(upd) : null) ??
       upd?.latestVersion ??
       null;
     const hasUpdate = matchedTag ? matchedTag.hasUpdate : Boolean(upd?.hasUpdate);
@@ -304,12 +310,13 @@ export function PackagesPage() {
       versionId,
       versionLabel,
       pkgName,
+      isBuiltin,
       currentVersion,
       selectedTag: effectiveTag,
       targetVersion,
       hasUpdate,
       distTags,
-      recommendedTag: upd?.recommendedTag ?? null,
+      recommendedTag: isBuiltin ? "latest" : upd?.recommendedTag ?? null,
     });
   };
 
@@ -710,7 +717,8 @@ export function PackagesPage() {
                             ? startingSingle.tag
                             : null);
                         const isUpgrading = activeUpgradingTag !== null;
-                        const hasMultiTags = (upd?.distTags.length ?? 0) > 1;
+                        const hasMultiTags =
+                          !pkg.isBuiltin && (upd?.distTags.length ?? 0) > 1;
                         const isExpanded = Boolean(expandedTagPkgs[pkgKey]);
                         const visibleTags =
                           upd && hasMultiTags
@@ -756,7 +764,10 @@ export function PackagesPage() {
                                   {pkg.name}
                                 </span>
                                 {pkg.isBuiltin && (
-                                  <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                                  <span
+                                    title="内置 npm 仅支持升级至 latest 最新稳定版，不可卸载"
+                                    className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                                  >
                                     <Shield className="w-2.5 h-2.5" />
                                     内置保护
                                   </span>
@@ -785,7 +796,6 @@ export function PackagesPage() {
                                   v{pkg.version}
                                 </span>
                                 {!upd &&
-                                  !pkg.isBuiltin &&
                                   !pkg.isSymlink &&
                                   (isCheckingCurrent || isCheckingAll) && (
                                     <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
@@ -806,10 +816,15 @@ export function PackagesPage() {
                                           pkg.name,
                                           pkg.version,
                                           upd,
-                                          primaryTag,
+                                          pkg.isBuiltin ? "latest" : primaryTag,
+                                          pkg.isBuiltin,
                                         )
                                       }
-                                      title={`选择升级 ${pkg.name} 至 ${primaryTag} (v${primaryTargetVer})`}
+                                      title={
+                                        pkg.isBuiltin
+                                          ? `升级内置 ${pkg.name} 至 latest (v${primaryTargetVer})`
+                                          : `选择升级 ${pkg.name} 至 ${primaryTag} (v${primaryTargetVer})`
+                                      }
                                       className={clsx(
                                         "inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded border font-semibold transition-all hover:brightness-95 dark:hover:brightness-110 disabled:opacity-50",
                                         updateBadgeClass(upd.updateKind),
@@ -963,12 +978,44 @@ export function PackagesPage() {
                             </td>
                             <td className="py-3 pl-3 pr-4 align-top text-right">
                               {pkg.isBuiltin ? (
-                                <span
-                                  title="内置 npm 受保护，不可直接删除"
-                                  className="text-[11px] text-slate-400"
-                                >
-                                  受保护
-                                </span>
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {upd?.hasUpdate && (
+                                    <button
+                                      type="button"
+                                      disabled={isUpgrading}
+                                      onClick={() =>
+                                        requestUpgradeConfirm(
+                                          activeVersion.id,
+                                          activeVersion.version,
+                                          pkg.name,
+                                          pkg.version,
+                                          upd,
+                                          "latest",
+                                          true,
+                                        )
+                                      }
+                                      title={`升级内置 ${pkg.name} 至 latest (v${primaryTargetVer})`}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs transition-colors disabled:opacity-50"
+                                    >
+                                      {isUpgrading ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <ArrowUpCircle className="w-3 h-3" />
+                                      )}
+                                      升级
+                                    </button>
+                                  )}
+                                  <span
+                                    title="内置 npm 仅支持升级至 latest 版本，不可卸载"
+                                    className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 px-1"
+                                  >
+                                    {upd?.hasUpdate ? (
+                                      <Shield className="w-3.5 h-3.5" />
+                                    ) : (
+                                      "不可卸载"
+                                    )}
+                                  </span>
+                                </div>
                               ) : (
                                 <div className="inline-flex items-center justify-end gap-1.5">
                                   {upd?.hasUpdate ? (
@@ -1272,7 +1319,7 @@ export function PackagesPage() {
                 </div>
               </div>
 
-              {confirmUpgrade.distTags.length > 1 && (
+              {!confirmUpgrade.isBuiltin && confirmUpgrade.distTags.length > 1 && (
                 <div className="space-y-1.5">
                   <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     选择目标 Tag（共 {confirmUpgrade.distTags.length} 个）
@@ -1321,6 +1368,18 @@ export function PackagesPage() {
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {confirmUpgrade.isBuiltin && (
+                <div className="rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/40 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    内置包 <span className="font-mono font-semibold">npm</span>{" "}
+                    仅支持升级至{" "}
+                    <span className="font-mono font-semibold">latest</span>{" "}
+                    最新稳定版，不可切换其他标签或卸载。
+                  </span>
                 </div>
               )}
 

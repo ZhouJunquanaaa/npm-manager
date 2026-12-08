@@ -83,6 +83,19 @@ pub async fn install_global_packages(
     }
     for spec in specs {
         validate_package_spec(spec)?;
+        if !spec.starts_with('@') {
+            let (pkg_name, ver_opt) = match spec.split_once('@') {
+                Some((n, v)) => (n.trim(), Some(v.trim())),
+                None => (spec.trim(), None),
+            };
+            if is_builtin_package(pkg_name)
+                && ver_opt.is_some_and(|v| !v.is_empty() && v != "latest")
+            {
+                return Err(NmError::UnsupportedOperation(format!(
+                    "内置包 {pkg_name} 仅允许升级到 latest 版本，不支持安装 {spec}"
+                )));
+            }
+        }
     }
 
     let mut args = vec!["install".to_string(), "-g".to_string()];

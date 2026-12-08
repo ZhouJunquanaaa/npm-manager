@@ -198,6 +198,33 @@ pub fn build_package_update_info(
     let cur_clean = current_version.trim().trim_start_matches(['v', 'V']);
     let cur_semver = semver::Version::parse(cur_clean).ok();
 
+    // Built-in `npm` can be upgraded, but strictly only to the `latest` dist-tag.
+    if is_builtin_package(pkg_name) {
+        let latest_ver = fetched.latest_version.clone();
+        let ver_clean = latest_ver.trim().trim_start_matches(['v', 'V']);
+        let (has_update, update_kind) = classify_update(current_version, &latest_ver);
+        let is_current = match (&cur_semver, semver::Version::parse(ver_clean)) {
+            (Some(c), Ok(t)) => c == &t,
+            _ => cur_clean == ver_clean,
+        };
+        return PackageUpdateInfo {
+            name: pkg_name.to_string(),
+            current_version: current_version.to_string(),
+            latest_version: Some(latest_ver.clone()),
+            recommended_tag: Some("latest".to_string()),
+            dist_tags: vec![PackageDistTag {
+                tag: "latest".to_string(),
+                version: latest_ver,
+                has_update,
+                update_kind,
+                is_current,
+            }],
+            has_update,
+            update_kind,
+            error: None,
+        };
+    }
+
     let dist_tags: Vec<PackageDistTag> = fetched
         .tags
         .iter()
@@ -312,6 +339,17 @@ pub fn format_upgrade_spec(name: &str, tag: Option<&str>) -> (String, String) {
     )
 }
 
+pub fn resolve_upgrade_spec(name: &str, tag: Option<&str>) -> Result<(String, String)> {
+    let (effective_tag, spec) = format_upgrade_spec(name, tag);
+    let clean_name = name.trim();
+    if is_builtin_package(clean_name) && effective_tag != "latest" {
+        return Err(NmError::UnsupportedOperation(format!(
+            "内置包 {clean_name} 仅允许升级到 latest 版本，不支持切换至 @{effective_tag}"
+        )));
+    }
+    Ok((effective_tag, spec))
+}
+
 pub fn read_installed_package_version(global_node_modules: &Path, pkg_name: &str) -> Option<String> {
     let mut pkg_dir = global_node_modules.to_path_buf();
     for segment in pkg_name.split('/') {
@@ -383,7 +421,8 @@ where
         .map(|text| parse_npmrc_scoped_registries(&text))
         .unwrap_or_default();
 
-    // Scan each Node version and collect deduplicated non-builtin, non-symlink package names
+    // Scan each Node version and collect deduplicated non-symlink package names
+    // (including built-in `npm`, which can be checked and upgraded strictly to `latest`)
     let mut per_version_pkgs = Vec::with_capacity(versions.len());
     let mut unique_names: HashSet<String> = HashSet::new();
     let mut pkg_to_versions: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
@@ -391,7 +430,7 @@ where
     for ver in versions {
         let pkgs: Vec<_> = scan_node_modules(&ver.global_node_modules)
             .into_iter()
-            .filter(|p| !p.is_builtin && !p.is_symlink)
+            .filter(|p| !p.is_symlink)
             .collect();
         for p in &pkgs {
             unique_names.insert(p.name.clone());
@@ -424,7 +463,7 @@ where
     }
 
     if total_instances == 0 {
-        log.system("未发现需要检查更新的用户全局 npm 包。");
+        log.system("未发现需要检查更新的全局 npm 包。");
         let empty_versions = per_version_pkgs
             .into_iter()
             .map(|(ver, _)| VersionUpdateCheckResult {
@@ -835,25 +874,39 @@ where
 
             let pkg_name = pkg_target.name.trim().to_string();
             let (effective_tag, spec) =
-                format_upgrade_spec(&pkg_name, pkg_target.tag.as_deref());
-
-            if is_builtin_package(&pkg_name) {
-                completed += 1;
-                on_progress(UpgradeProgressUpdate {
-                    completed,
-                    total,
-                    current: UpgradeItemResult {
-                        version_id: node.id.clone(),
-                        version_label: node.version.clone(),
-                        name: pkg_name,
-                        tag: Some(effective_tag),
-                        installed_version: None,
-                        status: MigrationItemStatus::Skipped,
-                        error: Some("已跳过受保护的内置包".into()),
-                    },
-                });
-                continue;
-            }
+                match resolve_upgrade_spec(&pkg_name, pkg_target.tag.as_deref()) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        completed += 1;
+                        let err_msg = err.to_string();
+                        let requested_tag = pkg_target
+                            .tag
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string);
+                        let item = UpgradeItemResult {
+                            version_id: node.id.clone(),
+                            version_label: node.version.clone(),
+                            name: pkg_name.clone(),
+                            tag: requested_tag,
+                            installed_version: None,
+                            status: MigrationItemStatus::Failed,
+                            error: Some(err_msg.clone()),
+                        };
+                        failed.push(item.clone());
+                        log.system(format!(
+                            "[{}/{}] [Node {}] {} 升级被拒绝: {}",
+                            completed, total, node.version, pkg_name, err_msg
+                        ));
+                        on_progress(UpgradeProgressUpdate {
+                            completed,
+                            total,
+                            current: item,
+                        });
+                        continue;
+                    }
+                };
 
             on_progress(UpgradeProgressUpdate {
                 completed,

@@ -898,6 +898,9 @@ pub async fn upgrade_packages(
             .find(|v| v.id == group.version_id)
             .cloned()
             .ok_or_else(|| to_err(NmError::NodeVersionNotFound(group.version_id.clone())))?;
+        for pkg in &group.packages {
+            updates::resolve_upgrade_spec(&pkg.name, pkg.tag.as_deref()).map_err(to_err)?;
+        }
         total_pkgs += group.packages.len();
         if !lock_keys.contains(&ver.id) {
             lock_keys.push(ver.id.clone());

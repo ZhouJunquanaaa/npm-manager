@@ -674,6 +674,68 @@ fn test_npm_multi_dist_tags_extraction_channel_awareness_and_specs() {
 }
 
 #[test]
+fn test_builtin_npm_allows_latest_upgrade_only_and_blocks_other_tags() {
+    use nm_core::models::UpdateKind;
+    use nm_core::npm::updates::{
+        build_package_update_info, extract_dist_tags_from_packument, resolve_upgrade_spec,
+    };
+    use nm_core::NmError;
+
+    let npm_packument = serde_json::json!({
+        "dist-tags": {
+            "latest": "11.3.0",
+            "next-10": "10.9.5-next.1",
+            "alpha": "12.0.0-alpha.1",
+            "latest-9": "9.9.4"
+        }
+    });
+    let fetched = extract_dist_tags_from_packument(&npm_packument).unwrap();
+
+    // Built-in `npm` only exposes the `latest` tag for update checks
+    let npm_old = build_package_update_info("npm", "10.9.0", &fetched);
+    assert!(npm_old.has_update);
+    assert_eq!(npm_old.update_kind, UpdateKind::Major);
+    assert_eq!(npm_old.recommended_tag.as_deref(), Some("latest"));
+    assert_eq!(npm_old.dist_tags.len(), 1);
+    assert_eq!(npm_old.dist_tags[0].tag, "latest");
+    assert_eq!(npm_old.dist_tags[0].version, "11.3.0");
+    assert!(npm_old.dist_tags[0].has_update);
+
+    // Even when `npm` is up-to-date on latest, `alpha` (12.0.0-alpha.1) is NOT exposed
+    let npm_latest = build_package_update_info("npm", "11.3.0", &fetched);
+    assert!(!npm_latest.has_update);
+    assert_eq!(npm_latest.dist_tags.len(), 1);
+    assert!(npm_latest.dist_tags[0].is_current);
+
+    // Upgrade spec resolution: `npm` allows None / "latest", rejects any other tag/version
+    assert_eq!(
+        resolve_upgrade_spec("npm", None).unwrap(),
+        ("latest".to_string(), "npm@latest".to_string())
+    );
+    assert_eq!(
+        resolve_upgrade_spec("npm", Some("latest")).unwrap(),
+        ("latest".to_string(), "npm@latest".to_string())
+    );
+    for forbidden in ["next", "alpha", "next-10", "10.9.0"] {
+        let err = resolve_upgrade_spec("npm", Some(forbidden)).unwrap_err();
+        assert!(
+            matches!(err, NmError::UnsupportedOperation(_)),
+            "expected UnsupportedOperation for npm@{forbidden}, got {err:?}"
+        );
+    }
+
+    // Non-builtin packages (including `corepack` and `dsh`) remain unrestricted
+    assert_eq!(
+        resolve_upgrade_spec("corepack", Some("next")).unwrap(),
+        ("next".to_string(), "corepack@next".to_string())
+    );
+    assert_eq!(
+        resolve_upgrade_spec("dsh", Some("alpha")).unwrap(),
+        ("alpha".to_string(), "dsh@alpha".to_string())
+    );
+}
+
+#[test]
 fn test_migration_copy_and_move_safety_guards() {
     use nm_core::models::MigrationMode;
     use nm_core::npm::migrator::should_remove_source_package;

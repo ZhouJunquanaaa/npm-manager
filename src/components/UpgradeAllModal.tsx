@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowUpCircle, Loader2, X } from "lucide-react";
 import { api, parseError } from "../api/tauri";
 import { useAppStore } from "../store/useAppStore";
 import type { PackageUpdateInfo, UpgradeTargetGroup } from "../types";
+import { getPrimaryTargetTag, getPrimaryTargetVersion } from "../utils/semver";
 
 export interface UpgradeGroupDisplay {
   versionId: string;
@@ -27,6 +28,18 @@ export function UpgradeAllModal({
   const config = useAppStore((s) => s.config);
   const pushToast = useAppStore((s) => s.pushToast);
   const [submitting, setSubmitting] = useState(false);
+  const [selectedTags, setSelectedTags] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!open) return;
+    const defaults: Record<string, string> = {};
+    for (const g of groups) {
+      for (const p of g.packages) {
+        defaults[`${g.versionId}:${p.name}`] = getPrimaryTargetTag(p);
+      }
+    }
+    setSelectedTags(defaults);
+  }, [open, groups]);
 
   if (!open || groups.length === 0) return null;
 
@@ -37,7 +50,13 @@ export function UpgradeAllModal({
     try {
       const targets: UpgradeTargetGroup[] = groups.map((g) => ({
         versionId: g.versionId,
-        packages: g.packages.map((p) => p.name),
+        packages: g.packages.map((p) => {
+          const key = `${g.versionId}:${p.name}`;
+          return {
+            name: p.name,
+            tag: selectedTags[key] ?? getPrimaryTargetTag(p),
+          };
+        }),
       }));
       await api.upgradePackages(targets, config.npmRegistry);
       onClose();
@@ -66,7 +85,8 @@ export function UpgradeAllModal({
                 {title}
               </h3>
               <p className="text-[11px] text-slate-500">
-                共 {groups.length} 个 Node 版本，将逐包升级 {totalPackages} 个全局 npm 包至最新版
+                共 {groups.length} 个 Node 版本，将逐包升级 {totalPackages}{" "}
+                个全局 npm 包（多 tag 包可按需切换目标标签）
               </p>
             </div>
           </div>
@@ -93,24 +113,52 @@ export function UpgradeAllModal({
                   {g.packages.length} 个包
                 </span>
               </div>
-              <div className="space-y-1">
-                {g.packages.map((p) => (
-                  <div
-                    key={p.name}
-                    className="flex items-center justify-between text-xs font-mono"
-                  >
-                    <span className="text-slate-700 dark:text-slate-200 truncate pr-2">
-                      {p.name}
-                    </span>
-                    <span className="shrink-0 text-[11px]">
-                      <span className="text-slate-400">v{p.currentVersion}</span>
-                      <span className="mx-1 text-slate-400">→</span>
-                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                        v{p.latestVersion}
+              <div className="space-y-1.5">
+                {g.packages.map((p) => {
+                  const key = `${g.versionId}:${p.name}`;
+                  const activeTag = selectedTags[key] ?? getPrimaryTargetTag(p);
+                  const primaryVer = getPrimaryTargetVersion(p);
+
+                  return (
+                    <div
+                      key={p.name}
+                      className="flex items-center justify-between gap-2 text-xs font-mono"
+                    >
+                      <span className="text-slate-700 dark:text-slate-200 truncate pr-2">
+                        {p.name}
                       </span>
-                    </span>
-                  </div>
-                ))}
+                      <span className="shrink-0 flex items-center gap-1.5 text-[11px]">
+                        <span className="text-slate-400">
+                          v{p.currentVersion}
+                        </span>
+                        <span className="text-slate-400">→</span>
+                        {p.distTags.length > 1 ? (
+                          <select
+                            value={activeTag}
+                            disabled={submitting}
+                            onChange={(e) =>
+                              setSelectedTags((prev) => ({
+                                ...prev,
+                                [key]: e.target.value,
+                              }))
+                            }
+                            className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
+                          >
+                            {p.distTags.map((t) => (
+                              <option key={t.tag} value={t.tag}>
+                                {t.tag} · v{t.version}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                            v{primaryVer}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ))}

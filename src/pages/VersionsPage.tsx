@@ -450,19 +450,42 @@ export function VersionsPage() {
                     )}
 
                     {(() => {
-                      const verOutdated = Object.values(
+                      const verUpdates = Object.values(
                         updatesByVersion[ver.id] ?? {},
-                      ).filter((u) => u.hasUpdate).length;
-                      return verOutdated > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => openPackagesForVersion(ver.id)}
-                          className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-semibold hover:bg-amber-500/25 transition-colors"
-                        >
-                          <ArrowUpCircle className="w-3 h-3" />
-                          {verOutdated} 个包可升级
-                        </button>
-                      ) : null;
+                      );
+                      const verOutdated = verUpdates.filter(
+                        (u) => u.hasUpdate,
+                      ).length;
+                      const verOtherTagUpdates = verUpdates.filter(
+                        (u) =>
+                          !u.hasUpdate &&
+                          u.distTags.some((t) => t.hasUpdate),
+                      ).length;
+                      if (verOutdated > 0) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => openPackagesForVersion(ver.id)}
+                            className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-semibold hover:bg-amber-500/25 transition-colors"
+                          >
+                            <ArrowUpCircle className="w-3 h-3" />
+                            {verOutdated} 个包可升级
+                          </button>
+                        );
+                      }
+                      if (verOtherTagUpdates > 0) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => openPackagesForVersion(ver.id)}
+                            className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 font-medium hover:bg-indigo-500/20 transition-colors"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            {verOtherTagUpdates} 个包有其他 tag 新版
+                          </button>
+                        );
+                      }
+                      return null;
                     })()}
                   </div>
 

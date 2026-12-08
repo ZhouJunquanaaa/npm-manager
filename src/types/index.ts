@@ -290,10 +290,20 @@ export type UpdateKind =
   | "prerelease"
   | "unknown";
 
+export interface PackageDistTag {
+  tag: string;
+  version: string;
+  hasUpdate: boolean;
+  updateKind: UpdateKind;
+  isCurrent: boolean;
+}
+
 export interface PackageUpdateInfo {
   name: string;
   currentVersion: string;
   latestVersion: string | null;
+  recommendedTag: string | null;
+  distTags: PackageDistTag[];
   hasUpdate: boolean;
   updateKind: UpdateKind;
   error: string | null;
@@ -329,15 +339,22 @@ export interface UpdateCheckItemProgress {
   itemsByVersion: VersionPackageUpdateItem[];
 }
 
+export interface UpgradePackageTarget {
+  name: string;
+  tag?: string | null;
+}
+
 export interface UpgradeTargetGroup {
   versionId: string;
-  packages: string[];
+  packages: UpgradePackageTarget[];
 }
 
 export interface UpgradeItemResult {
   versionId: string;
   versionLabel: string;
   name: string;
+  tag: string | null;
+  installedVersion: string | null;
   status: MigrationItemStatus;
   error: string | null;
 }

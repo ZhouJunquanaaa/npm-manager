@@ -574,6 +574,106 @@ fn test_npm_update_classification_and_encoding() {
 }
 
 #[test]
+fn test_npm_multi_dist_tags_extraction_channel_awareness_and_specs() {
+    use nm_core::models::UpdateKind;
+    use nm_core::npm::updates::{
+        build_package_update_info, extract_dist_tags_from_packument, format_upgrade_spec,
+        read_installed_package_version,
+    };
+
+    // Packument with multiple dist-tags (e.g. dsh: latest, next, alpha + custom tags)
+    let dsh_packument = serde_json::json!({
+        "dist-tags": {
+            "alpha": "2.0.0-alpha.5",
+            "legacy-v0": "0.9.4",
+            "latest": "1.2.0",
+            "next": "1.3.0-next.2",
+            "v1-lts": "1.1.9"
+        }
+    });
+    let fetched = extract_dist_tags_from_packument(&dsh_packument).expect("should parse dist-tags");
+    assert_eq!(fetched.latest_version, "1.2.0");
+    let tag_names: Vec<&str> = fetched.tags.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(tag_names, vec!["latest", "next", "alpha", "v1-lts", "legacy-v0"]);
+
+    // Case 1: Installed 1.1.0 (older than latest) -> latest recommended, all 3 main tags have updates
+    let info_old = build_package_update_info("dsh", "1.1.0", &fetched);
+    assert!(info_old.has_update);
+    assert_eq!(info_old.recommended_tag.as_deref(), Some("latest"));
+    assert_eq!(info_old.update_kind, UpdateKind::Minor);
+    assert_eq!(info_old.dist_tags.len(), 5);
+    assert!(info_old.dist_tags[0].has_update && !info_old.dist_tags[0].is_current);
+    assert!(info_old.dist_tags[1].has_update);
+    assert!(info_old.dist_tags[2].has_update);
+
+    // Case 2: Installed 1.2.0 (matches latest) -> stable up-to-date, but next & alpha expose updates
+    let info_latest = build_package_update_info("dsh", "1.2.0", &fetched);
+    assert!(!info_latest.has_update);
+    assert_eq!(info_latest.recommended_tag.as_deref(), Some("latest"));
+    assert!(info_latest.dist_tags[0].is_current && !info_latest.dist_tags[0].has_update);
+    assert!(info_latest.dist_tags[1].has_update && info_latest.dist_tags[1].tag == "next");
+    assert!(info_latest.dist_tags[2].has_update && info_latest.dist_tags[2].tag == "alpha");
+
+    // Case 3: Installed 2.0.0-alpha.3 -> tracks alpha channel and recommends alpha (2.0.0-alpha.5)
+    let info_alpha_old = build_package_update_info("dsh", "2.0.0-alpha.3", &fetched);
+    assert!(info_alpha_old.has_update);
+    assert_eq!(info_alpha_old.recommended_tag.as_deref(), Some("alpha"));
+    assert_eq!(info_alpha_old.update_kind, UpdateKind::Prerelease);
+    let alpha_tag = info_alpha_old.dist_tags.iter().find(|t| t.tag == "alpha").unwrap();
+    assert!(alpha_tag.has_update && !alpha_tag.is_current);
+
+    // Case 4: Installed 2.0.0-alpha.5 -> up-to-date on alpha channel, alpha marked current
+    let info_alpha_cur = build_package_update_info("dsh", "2.0.0-alpha.5", &fetched);
+    assert!(!info_alpha_cur.has_update);
+    assert_eq!(info_alpha_cur.recommended_tag.as_deref(), Some("alpha"));
+    let alpha_cur = info_alpha_cur.dist_tags.iter().find(|t| t.tag == "alpha").unwrap();
+    assert!(alpha_cur.is_current && !alpha_cur.has_update);
+
+    // Case 5: Prerelease graduated to stable latest (2.0.0 >= 2.0.0-alpha.5)
+    let graduated = extract_dist_tags_from_packument(&serde_json::json!({
+        "dist-tags": {
+            "latest": "2.0.0",
+            "alpha": "2.0.0-alpha.5"
+        }
+    }))
+    .unwrap();
+    let info_grad = build_package_update_info("dsh", "2.0.0-alpha.3", &graduated);
+    assert!(info_grad.has_update);
+    assert_eq!(info_grad.recommended_tag.as_deref(), Some("latest"));
+
+    // Upgrade spec formatting
+    assert_eq!(
+        format_upgrade_spec("dsh", None),
+        ("latest".to_string(), "dsh@latest".to_string())
+    );
+    assert_eq!(
+        format_upgrade_spec("dsh", Some("alpha")),
+        ("alpha".to_string(), "dsh@alpha".to_string())
+    );
+    assert_eq!(
+        format_upgrade_spec("@scope/tool", Some("next")),
+        ("next".to_string(), "@scope/tool@next".to_string())
+    );
+
+    // Reading installed version from disk (normal & scoped)
+    let tmp = TempDir::new().unwrap();
+    write_pkg(tmp.path(), "dsh", r#"{"name":"dsh","version":"2.0.0-alpha.5"}"#);
+    write_pkg(
+        tmp.path(),
+        "@scope/tool",
+        r#"{"name":"@scope/tool","version":"1.3.0-next.2"}"#,
+    );
+    assert_eq!(
+        read_installed_package_version(tmp.path(), "dsh").as_deref(),
+        Some("2.0.0-alpha.5")
+    );
+    assert_eq!(
+        read_installed_package_version(tmp.path(), "@scope/tool").as_deref(),
+        Some("1.3.0-next.2")
+    );
+}
+
+#[test]
 fn test_migration_copy_and_move_safety_guards() {
     use nm_core::models::MigrationMode;
     use nm_core::npm::migrator::should_remove_source_package;

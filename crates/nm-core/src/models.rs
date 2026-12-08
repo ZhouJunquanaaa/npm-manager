@@ -355,12 +355,26 @@ pub enum UpdateKind {
     Unknown,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageDistTag {
+    pub tag: String,
+    pub version: String,
+    pub has_update: bool,
+    pub update_kind: UpdateKind,
+    pub is_current: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageUpdateInfo {
     pub name: String,
     pub current_version: String,
     pub latest_version: Option<String>,
+    #[serde(default)]
+    pub recommended_tag: Option<String>,
+    #[serde(default)]
+    pub dist_tags: Vec<PackageDistTag>,
     pub has_update: bool,
     pub update_kind: UpdateKind,
     pub error: Option<String>,
@@ -405,11 +419,19 @@ pub struct VersionPackageUpdateItem {
     pub info: PackageUpdateInfo,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpgradePackageTarget {
+    pub name: String,
+    #[serde(default)]
+    pub tag: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpgradeTargetGroup {
     pub version_id: String,
-    pub packages: Vec<String>,
+    pub packages: Vec<UpgradePackageTarget>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -418,6 +440,10 @@ pub struct UpgradeItemResult {
     pub version_id: String,
     pub version_label: String,
     pub name: String,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub installed_version: Option<String>,
     pub status: MigrationItemStatus,
     pub error: Option<String>,
 }

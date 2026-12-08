@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, parseError } from "../api/tauri";
+import { reconcilePackageUpdateAfterUpgrade } from "../utils/semver";
 import type {
   AppConfig,
   AppUpdateInfo,
@@ -32,7 +33,7 @@ interface AppStoreState {
   updatesByVersion: Record<string, Record<string, PackageUpdateInfo>>;
   checkingUpdatesFor: string | null; // versionId or "all"
   lastUpdateCheckRegistry: string | null;
-  upgradingKeys: Record<string, boolean>; // `${versionId}:${pkgName}`
+  upgradingKeys: Record<string, string>; // `${versionId}:${pkgName}` -> active tag name
   mirrorStatus: MirrorStatusOverview | null;
   loadingMirrors: boolean;
   diskSizes: Record<string, number>;
@@ -462,10 +463,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         set((s) => {
           const nextUpgrading = { ...s.upgradingKeys };
           const nextUpdates = { ...s.updatesByVersion };
+          let nextPackagesByVersion = s.packagesByVersion;
+
           if (event.upgradeItem) {
             const key = `${event.upgradeItem.versionId}:${event.upgradeItem.name}`;
             if (event.upgradeItem.status === "installing") {
-              nextUpgrading[key] = true;
+              nextUpgrading[key] = event.upgradeItem.tag || "latest";
             } else {
               delete nextUpgrading[key];
               if (event.upgradeItem.status === "success") {
@@ -474,14 +477,30 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
                   const prev = verMap[event.upgradeItem.name];
                   nextUpdates[event.upgradeItem.versionId] = {
                     ...verMap,
-                    [event.upgradeItem.name]: {
-                      ...prev,
-                      currentVersion: prev.latestVersion ?? prev.currentVersion,
-                      hasUpdate: false,
-                      updateKind: "upToDate",
-                      error: null,
-                    },
+                    [event.upgradeItem.name]:
+                      reconcilePackageUpdateAfterUpgrade(
+                        prev,
+                        event.upgradeItem.installedVersion,
+                        event.upgradeItem.tag,
+                      ),
                   };
+                }
+                if (event.upgradeItem.installedVersion) {
+                  const prevPkgs =
+                    s.packagesByVersion[event.upgradeItem.versionId];
+                  if (prevPkgs) {
+                    nextPackagesByVersion = {
+                      ...s.packagesByVersion,
+                      [event.upgradeItem.versionId]: prevPkgs.map((p) =>
+                        p.name === event.upgradeItem!.name
+                          ? {
+                              ...p,
+                              version: event.upgradeItem!.installedVersion!,
+                            }
+                          : p,
+                      ),
+                    };
+                  }
                 }
               }
             }
@@ -500,6 +519,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           return {
             upgradingKeys: nextUpgrading,
             updatesByVersion: nextUpdates,
+            packagesByVersion: nextPackagesByVersion,
             tasks: s.tasks.map((t) => {
               if (t.id !== event.taskId) return t;
               const nextItems = { ...t.migrationItems };
@@ -568,9 +588,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             ),
           };
         });
+        const hasOtherTagUpdates =
+          event.updateCheckResult?.versions.some((v) =>
+            v.packages.some(
+              (p) => !p.hasUpdate && p.distTags.some((t) => t.hasUpdate),
+            ),
+          ) ?? false;
         get().pushToast({
           kind:
-            event.updateCheckResult && event.updateCheckResult.totalOutdated > 0
+            event.updateCheckResult &&
+            (event.updateCheckResult.totalOutdated > 0 || hasOtherTagUpdates)
               ? "info"
               : "success",
           title:

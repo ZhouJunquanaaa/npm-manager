@@ -9,7 +9,8 @@ use nm_core::{
     EnvContext, EnvironmentOverview, ErrorPayload, InstallNodeRequest, LogSink,
     ManagerInstallerKind, ManagerInstallerOption, MigrationMode, MigrationPlan, MigrationRequest,
     MigrationSelectedPackage, MigrationVersionStrategy, MirrorLatencyResult, MirrorStatusOverview,
-    MirrorTarget, NmError, NodeVersion, NpmPackage, RemoteNodeRelease, UpgradeTargetGroup,
+    MirrorTarget, NmError, NodeVersion, NpmPackage, RemoteNodeRelease, UpgradePackageTarget,
+    UpgradeTargetGroup,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -832,20 +833,36 @@ pub async fn check_package_updates(
 
         match result {
             Ok(res) => {
+                let other_tag_pkg_count: usize = res
+                    .versions
+                    .iter()
+                    .flat_map(|v| v.packages.iter())
+                    .filter(|p| !p.has_update && p.dist_tags.iter().any(|t| t.has_update))
+                    .count();
+                let other_extra = if other_tag_pkg_count > 0 {
+                    format!("，另有 {other_tag_pkg_count} 个包有其他 tag 新版本")
+                } else {
+                    String::new()
+                };
                 let msg = if res.total_outdated > 0 && res.total_failed > 0 {
                     format!(
-                        "发现 {} 个包可升级，{} 个检查失败（共检查 {} 个包）",
-                        res.total_outdated, res.total_failed, res.total_checked
+                        "发现 {} 个包可升级{}，{} 个检查失败（共检查 {} 个包）",
+                        res.total_outdated, other_extra, res.total_failed, res.total_checked
                     )
                 } else if res.total_outdated > 0 {
                     format!(
-                        "发现 {} 个全局包可升级（共检查 {} 个包）",
-                        res.total_outdated, res.total_checked
+                        "发现 {} 个全局包可升级{}（共检查 {} 个包）",
+                        res.total_outdated, other_extra, res.total_checked
                     )
                 } else if res.total_failed > 0 {
                     format!(
-                        "检查完成：{} 个包检查失败，其余均为最新（共检查 {} 个包）",
-                        res.total_failed, res.total_checked
+                        "检查完成：{} 个包检查失败{}，其余均为最新（共检查 {} 个包）",
+                        res.total_failed, other_extra, res.total_checked
+                    )
+                } else if other_tag_pkg_count > 0 {
+                    format!(
+                        "主通道均为最新，另有 {} 个包有其他 tag (如 next/alpha) 新版本（共检查 {} 个包）",
+                        other_tag_pkg_count, res.total_checked
                     )
                 } else {
                     format!("全部 {} 个全局包均为最新版本", res.total_checked)
@@ -867,7 +884,7 @@ pub async fn upgrade_packages(
     registry: Option<String>,
 ) -> std::result::Result<TaskSummary, ErrorPayload> {
     let (ctx, overview) = state.resolve_overview(false).await;
-    let mut resolved_targets: Vec<(NodeVersion, Vec<String>)> = Vec::new();
+    let mut resolved_targets: Vec<(NodeVersion, Vec<UpgradePackageTarget>)> = Vec::new();
     let mut lock_keys: Vec<String> = Vec::new();
     let mut total_pkgs = 0usize;
 
@@ -893,9 +910,17 @@ pub async fn upgrade_packages(
     }
 
     let title = if resolved_targets.len() == 1 && total_pkgs == 1 {
+        let single = &resolved_targets[0].1[0];
+        let tag_suffix = single
+            .tag
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && *t != "latest")
+            .map(|t| format!("@{t}"))
+            .unwrap_or_default();
         format!(
-            "升级 {} (Node {})",
-            resolved_targets[0].1[0], resolved_targets[0].0.version
+            "升级 {}{} (Node {})",
+            single.name, tag_suffix, resolved_targets[0].0.version
         )
     } else if resolved_targets.len() == 1 {
         format!(
@@ -947,10 +972,20 @@ pub async fn upgrade_packages(
             registry.as_deref(),
             &sink,
             move |upd| {
+                let tag_suffix = upd
+                    .current
+                    .tag
+                    .as_deref()
+                    .filter(|t| !t.is_empty() && *t != "latest")
+                    .map(|t| format!("@{t}"))
+                    .unwrap_or_default();
                 h_prog.emit_progress_full(
                     upd.completed,
                     upd.total,
-                    format!("[{}] {}", upd.current.version_label, upd.current.name),
+                    format!(
+                        "[{}] {}{}",
+                        upd.current.version_label, upd.current.name, tag_suffix
+                    ),
                     None,
                     Some(upd.current),
                 );

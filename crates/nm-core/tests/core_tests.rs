@@ -736,6 +736,108 @@ fn test_builtin_npm_allows_latest_upgrade_only_and_blocks_other_tags() {
 }
 
 #[test]
+fn test_startup_cleanup_removes_only_owned_updater_and_stale_temp_dirs() {
+    use nm_core::cleanup::{
+        cleanup_stale_index_caches, cleanup_temp_dir_at, is_app_updater_temp_dir,
+        is_manager_setup_temp_dir,
+    };
+    use std::time::{Duration, SystemTime};
+
+    let app_names = ["npm-manager", "npm-manager-app"];
+    assert!(is_app_updater_temp_dir("npm-manager-0.1.5-updater-AbCdEf", &app_names));
+    assert!(is_app_updater_temp_dir("npm-manager-app-0.1.5-updater-123", &app_names));
+    assert!(!is_app_updater_temp_dir("other-app-0.1.5-updater-AbCdEf", &app_names));
+    assert!(!is_app_updater_temp_dir("npm-manager-notes", &app_names));
+
+    let current_pid = 42424u32;
+    assert!(is_manager_setup_temp_dir("npm-manager-fnm-11111-1700000", current_pid));
+    assert!(is_manager_setup_temp_dir("npm-manager-nvm-win-11111-1700000", current_pid));
+    assert!(!is_manager_setup_temp_dir("npm-manager-fnm-42424-1700000", current_pid));
+    assert!(!is_manager_setup_temp_dir("unrelated-dir", current_pid));
+
+    let tmp = TempDir::new().unwrap();
+    let temp_root = tmp.path().join("temp");
+    fs::create_dir_all(&temp_root).unwrap();
+
+    // 1. Windows NSIS updater leftover -> should be deleted
+    let win_updater = temp_root.join("npm-manager-0.1.5-updater-xYz987");
+    fs::create_dir_all(&win_updater).unwrap();
+    fs::write(win_updater.join("npm-manager-0.1.5-installer.exe"), vec![0u8; 4096]).unwrap();
+
+    // 2. Old crashed manager setup temp dir -> should be deleted
+    let old_setup = temp_root.join("npm-manager-fnm-11111-1700000");
+    fs::create_dir_all(&old_setup).unwrap();
+    fs::write(old_setup.join("fnm.zip"), vec![1u8; 1024]).unwrap();
+
+    // 3. Active process's own manager setup dir -> must be preserved
+    let live_setup = temp_root.join("npm-manager-fnm-42424-1700000");
+    fs::create_dir_all(&live_setup).unwrap();
+    fs::write(live_setup.join("fnm.zip"), vec![1u8; 512]).unwrap();
+
+    // 4. Unrelated app's updater temp dir -> must be preserved
+    let other_updater = temp_root.join("some-other-app-1.0.0-updater-abc");
+    fs::create_dir_all(&other_updater).unwrap();
+    fs::write(other_updater.join("setup.exe"), vec![2u8; 512]).unwrap();
+
+    // 5. macOS updater dir owned by our bundle ID (test with future `now` so age > 5 min)
+    let owned_mac = temp_root.join("tauri_updated_appXYZ");
+    fs::create_dir_all(owned_mac.join("Contents")).unwrap();
+    fs::write(
+        owned_mac.join("Contents").join("Info.plist"),
+        "<string>com.npmmanager.desktop</string>",
+    )
+    .unwrap();
+
+    // 6. macOS updater dir owned by another Tauri app -> must be preserved
+    let foreign_mac = temp_root.join("tauri_updated_appOTHER");
+    fs::create_dir_all(foreign_mac.join("Contents")).unwrap();
+    fs::write(
+        foreign_mac.join("Contents").join("Info.plist"),
+        "<string>com.example.otherapp</string>",
+    )
+    .unwrap();
+
+    let future_now = SystemTime::now() + Duration::from_secs(600);
+    let report = cleanup_temp_dir_at(&temp_root, &app_names, current_pid, future_now);
+    assert_eq!(report.removed_entries, 3);
+    assert!(report.freed_bytes >= 4096 + 1024);
+    assert!(report.pending_retry.is_empty());
+
+    assert!(!win_updater.exists());
+    assert!(!old_setup.exists());
+    assert!(!owned_mac.exists());
+    assert!(live_setup.exists());
+    assert!(other_updater.exists());
+    assert!(foreign_mac.exists());
+
+    // 7. Stale remote index cache cleanup
+    let cache_dir = tmp.path().join("cache");
+    fs::create_dir_all(&cache_dir).unwrap();
+    let idx_file = cache_dir.join("node_index_nodejs_org.json");
+    let unrelated = cache_dir.join("config.json");
+    fs::write(&idx_file, "{}").unwrap();
+    fs::write(&unrelated, "{}").unwrap();
+
+    // Fresh cache is preserved
+    let (removed_fresh, _) =
+        cleanup_stale_index_caches(&cache_dir, SystemTime::now(), Duration::from_secs(3600));
+    assert_eq!(removed_fresh, 0);
+    assert!(idx_file.exists());
+
+    // Stale cache (simulated 8 days later) is pruned while config.json stays intact
+    let eight_days_later = SystemTime::now() + Duration::from_secs(8 * 24 * 3600);
+    let (removed_stale, freed_stale) = cleanup_stale_index_caches(
+        &cache_dir,
+        eight_days_later,
+        Duration::from_secs(7 * 24 * 3600),
+    );
+    assert_eq!(removed_stale, 1);
+    assert_eq!(freed_stale, 2);
+    assert!(!idx_file.exists());
+    assert!(unrelated.exists());
+}
+
+#[test]
 fn test_migration_copy_and_move_safety_guards() {
     use nm_core::models::MigrationMode;
     use nm_core::npm::migrator::should_remove_source_package;

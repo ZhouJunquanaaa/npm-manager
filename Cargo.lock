@@ -2128,7 +2128,7 @@ dependencies = [
 
 [[package]]
 name = "nm-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "npm-manager-app"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "nm-core",

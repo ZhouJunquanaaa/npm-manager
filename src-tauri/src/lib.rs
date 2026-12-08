@@ -15,6 +15,30 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            let app_name = app.package_info().name.clone();
+            std::thread::spawn(move || {
+                // Wait briefly after launch so Windows NSIS installer finishes exiting and releases handles
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let mut report = nm_core::cleanup::run_startup_cleanup(&app_name);
+
+                if !report.pending_retry.is_empty() {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let retry = nm_core::cleanup::retry_remove_dirs(&report.pending_retry);
+                    report.removed_entries += retry.removed_entries;
+                    report.freed_bytes = report.freed_bytes.saturating_add(retry.freed_bytes);
+                }
+
+                if report.removed_entries > 0 {
+                    tracing::info!(
+                        "Startup cleanup removed {} stale cache/update entries ({:.2} MB freed)",
+                        report.removed_entries,
+                        report.freed_bytes as f64 / (1024.0 * 1024.0)
+                    );
+                }
+            });
+            Ok(())
+        })
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             commands::scan_environment,

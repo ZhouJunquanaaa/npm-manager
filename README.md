@@ -35,8 +35,8 @@ A fast, cross-platform desktop application for managing local **Node.js versions
 - **System Mirror Manager (`npm` / `nvm` / `fnm`)**
   View and persistently configure mirrors for `npm` (`~/.npmrc`), `nvm` (shell rc `NVM_NODEJS_ORG_MIRROR` / Windows `settings.txt`), and `fnm` (`FNM_NODE_DIST_MIRROR`). Includes built-in latency probing and one-click switch all / reset to official defaults.
 
-- **Signed In-App Hot Updates**
-  Powered by `tauri-plugin-updater` with Ed25519 signature verification. Automatically checks for new releases, downloads updates in-app with live progress & cancel support, and applies them with a single restart—no manual reinstall wizard needed.
+- **Signed In-App Hot Updates & Auto Cache Cleanup**
+  Powered by `tauri-plugin-updater` with Ed25519 signature verification. Automatically checks for new releases, downloads updates in-app with live progress & cancel support, applies them with a single restart—no manual reinstall wizard needed—and automatically cleans up leftover update installers and stale temp caches in the background on startup to save disk space.
 
 - **Safe Uninstall & Live Task Center**
   Displays disk usage, active/default warnings, and package counts before deleting a Node version (with a quick "Migrate First" action). The collapsible Task Center streams real-time stdout/stderr logs, progress bars, and cancellation controls for all long-running tasks.

@@ -29,7 +29,7 @@ export function AppUpdateModal() {
   const isDownloading = updateTask?.status === "running";
   const progress = updateTask?.progress ?? null;
   const readyToRestart = appUpdate.readyToRestart;
-  const displayCurrent = appUpdate.currentVersion || appVersion || "0.1.5";
+  const displayCurrent = appUpdate.currentVersion || appVersion || "0.1.6";
   const displayLatest = appUpdate.latestVersion ?? "最新版";
 
   const handleCancelDownload = async () => {

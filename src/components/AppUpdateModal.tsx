@@ -3,6 +3,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Download,
+  ExternalLink,
   Loader2,
   RotateCw,
   ShieldCheck,
@@ -10,7 +11,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { api } from "../api/tauri";
+import { api, isTauriRuntime } from "../api/tauri";
 import { useAppStore } from "../store/useAppStore";
 
 export function AppUpdateModal() {
@@ -29,7 +30,8 @@ export function AppUpdateModal() {
   const isDownloading = updateTask?.status === "running";
   const progress = updateTask?.progress ?? null;
   const readyToRestart = appUpdate.readyToRestart;
-  const displayCurrent = appUpdate.currentVersion || appVersion || "0.1.6";
+  const canHotUpdate = appUpdate.hotUpdateSupported !== false && isTauriRuntime();
+  const displayCurrent = appUpdate.currentVersion || appVersion || "0.1.7";
   const displayLatest = appUpdate.latestVersion ?? "最新版";
 
   const handleCancelDownload = async () => {
@@ -52,7 +54,9 @@ export function AppUpdateModal() {
                 {readyToRestart ? "热更新已就绪" : "发现新版本"}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                支持签名校验热更新，仅需重启应用，无需重新安装
+                {canHotUpdate
+                  ? "支持签名校验热更新，仅需重启应用，无需重新安装"
+                  : "Web CLI 模式检测到新版本，可从 GitHub Releases 下载替换二进制"}
               </p>
             </div>
           </div>
@@ -199,14 +203,26 @@ export function AppUpdateModal() {
               >
                 稍后再说
               </button>
-              <button
-                type="button"
-                onClick={() => void startAppHotUpdate()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                立即热更新
-              </button>
+              {canHotUpdate ? (
+                <button
+                  type="button"
+                  onClick={() => void startAppHotUpdate()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  立即热更新
+                </button>
+              ) : (
+                <a
+                  href="https://github.com/ZhouJunquanaaa/npm-manager/releases/latest"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  前往 GitHub Releases 下载
+                </a>
+              )}
             </>
           )}
         </div>

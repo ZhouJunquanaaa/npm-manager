@@ -17,6 +17,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["process", "io-util", "fs", "sync", "time", "rt-multi-thread", "macros"] }
 tokio-util = "0.7"
 tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
 which = "7"
 
 [dev-dependencies]

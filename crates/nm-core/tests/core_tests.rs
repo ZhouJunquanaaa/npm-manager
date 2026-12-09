@@ -1024,3 +1024,248 @@ fn test_manager_installer_os_assets_and_shell_blocks() {
     let brew_fish = build_brew_shell_init_block(Path::new("/opt/homebrew/bin/brew"), "fish");
     assert!(brew_fish.contains("eval (\"/opt/homebrew/bin/brew\" shellenv)"));
 }
+
+#[test]
+fn test_auto_update_config_normalization() {
+    use nm_core::models::AutoUpdateConfig;
+
+    let raw = AutoUpdateConfig {
+        enabled: true,
+        interval_minutes: 1,
+        auto_upgrade: true,
+        skip_major: false,
+        include_builtin_npm: false,
+        excluded_packages: vec![
+            "  typescript ".into(),
+            "".into(),
+            "typescript".into(),
+            "@angular/cli".into(),
+        ],
+        target_version_ids: vec![" nvm:v22.14.0 ".into(), "nvm:v22.14.0".into(), "".into()],
+    };
+    let norm = raw.normalized();
+    assert_eq!(norm.interval_minutes, 5);
+    assert_eq!(norm.excluded_packages, vec!["typescript", "@angular/cli"]);
+    assert_eq!(norm.target_version_ids, vec!["nvm:v22.14.0"]);
+
+    let huge = AutoUpdateConfig {
+        interval_minutes: 999_999,
+        ..AutoUpdateConfig::default()
+    };
+    assert_eq!(huge.normalized().interval_minutes, 43_200);
+}
+
+#[test]
+fn test_auto_update_plan_rules_and_builtin_npm_policy() {
+    use nm_core::auto_update::{plan_auto_upgrades, reconcile_check_result_after_upgrades};
+    use nm_core::models::{
+        AllUpdatesCheckResult, AutoUpdateConfig, MigrationItemStatus, PackageDistTag,
+        PackageUpdateInfo, UpdateKind, UpgradeItemResult, UpgradeReport, VersionUpdateCheckResult,
+    };
+
+    let mut check_res = AllUpdatesCheckResult {
+        total_checked: 5,
+        total_outdated: 4,
+        total_failed: 0,
+        registry_used: "https://registry.npmjs.org".into(),
+        versions: vec![VersionUpdateCheckResult {
+            version_id: "nvm:v22.14.0".into(),
+            version: "v22.14.0".into(),
+            provider_id: "nvm".into(),
+            checked_count: 5,
+            outdated_count: 4,
+            packages: vec![
+                PackageUpdateInfo {
+                    name: "npm".into(),
+                    current_version: "10.9.0".into(),
+                    latest_version: Some("10.9.2".into()),
+                    recommended_tag: Some("latest".into()),
+                    dist_tags: vec![PackageDistTag {
+                        tag: "latest".into(),
+                        version: "10.9.2".into(),
+                        has_update: true,
+                        update_kind: UpdateKind::Patch,
+                        is_current: false,
+                    }],
+                    has_update: true,
+                    update_kind: UpdateKind::Patch,
+                    error: None,
+                },
+                PackageUpdateInfo {
+                    name: "typescript".into(),
+                    current_version: "5.7.0".into(),
+                    latest_version: Some("5.8.2".into()),
+                    recommended_tag: Some("latest".into()),
+                    dist_tags: vec![PackageDistTag {
+                        tag: "latest".into(),
+                        version: "5.8.2".into(),
+                        has_update: true,
+                        update_kind: UpdateKind::Minor,
+                        is_current: false,
+                    }],
+                    has_update: true,
+                    update_kind: UpdateKind::Minor,
+                    error: None,
+                },
+                PackageUpdateInfo {
+                    name: "eslint".into(),
+                    current_version: "8.57.0".into(),
+                    latest_version: Some("9.20.0".into()),
+                    recommended_tag: Some("latest".into()),
+                    dist_tags: vec![PackageDistTag {
+                        tag: "latest".into(),
+                        version: "9.20.0".into(),
+                        has_update: true,
+                        update_kind: UpdateKind::Major,
+                        is_current: false,
+                    }],
+                    has_update: true,
+                    update_kind: UpdateKind::Major,
+                    error: None,
+                },
+                PackageUpdateInfo {
+                    name: "dsh".into(),
+                    current_version: "2.0.0-alpha.1".into(),
+                    latest_version: Some("1.5.0".into()),
+                    recommended_tag: Some("alpha".into()),
+                    dist_tags: vec![
+                        PackageDistTag {
+                            tag: "latest".into(),
+                            version: "1.5.0".into(),
+                            has_update: false,
+                            update_kind: UpdateKind::UpToDate,
+                            is_current: false,
+                        },
+                        PackageDistTag {
+                            tag: "alpha".into(),
+                            version: "2.0.0-alpha.5".into(),
+                            has_update: true,
+                            update_kind: UpdateKind::Prerelease,
+                            is_current: false,
+                        },
+                    ],
+                    has_update: true,
+                    update_kind: UpdateKind::Prerelease,
+                    error: None,
+                },
+                PackageUpdateInfo {
+                    name: "pnpm".into(),
+                    current_version: "10.2.0".into(),
+                    latest_version: Some("10.2.0".into()),
+                    recommended_tag: Some("latest".into()),
+                    dist_tags: vec![PackageDistTag {
+                        tag: "latest".into(),
+                        version: "10.2.0".into(),
+                        has_update: false,
+                        update_kind: UpdateKind::UpToDate,
+                        is_current: true,
+                    }],
+                    has_update: false,
+                    update_kind: UpdateKind::UpToDate,
+                    error: None,
+                },
+            ],
+        }],
+    };
+
+    // Policy 1: skip_major = true, include_builtin_npm = false, exclude typescript
+    let cfg1 = AutoUpdateConfig {
+        enabled: true,
+        interval_minutes: 60,
+        auto_upgrade: true,
+        skip_major: true,
+        include_builtin_npm: false,
+        excluded_packages: vec!["typescript".into()],
+        target_version_ids: vec![],
+    };
+    let (groups1, skipped1) = plan_auto_upgrades(&check_res, &cfg1);
+    assert_eq!(groups1.len(), 1);
+    assert_eq!(groups1[0].packages.len(), 1);
+    assert_eq!(groups1[0].packages[0].name, "dsh");
+    assert_eq!(groups1[0].packages[0].tag.as_deref(), Some("alpha"));
+    assert_eq!(skipped1.len(), 3);
+    assert!(skipped1.iter().any(|s| s.name == "npm"));
+    assert!(skipped1.iter().any(|s| s.name == "typescript"));
+    assert!(skipped1.iter().any(|s| s.name == "eslint"));
+
+    // Policy 2: include_builtin_npm = true, skip_major = false
+    let cfg2 = AutoUpdateConfig {
+        enabled: true,
+        interval_minutes: 60,
+        auto_upgrade: true,
+        skip_major: false,
+        include_builtin_npm: true,
+        excluded_packages: vec![],
+        target_version_ids: vec![],
+    };
+    let (groups2, skipped2) = plan_auto_upgrades(&check_res, &cfg2);
+    assert!(skipped2.is_empty());
+    assert_eq!(groups2[0].packages.len(), 4);
+    let npm_target = groups2[0]
+        .packages
+        .iter()
+        .find(|p| p.name == "npm")
+        .expect("npm should be included");
+    assert_eq!(npm_target.tag.as_deref(), Some("latest"));
+
+    // Test post-upgrade cache reconciliation
+    let report = UpgradeReport {
+        succeeded: vec![UpgradeItemResult {
+            version_id: "nvm:v22.14.0".into(),
+            version_label: "v22.14.0".into(),
+            name: "dsh".into(),
+            tag: Some("alpha".into()),
+            installed_version: Some("2.0.0-alpha.5".into()),
+            status: MigrationItemStatus::Success,
+            error: None,
+        }],
+        failed: vec![],
+        cancelled: false,
+    };
+    reconcile_check_result_after_upgrades(&mut check_res, &report);
+    assert_eq!(check_res.total_outdated, 3);
+    let dsh = check_res.versions[0]
+        .packages
+        .iter()
+        .find(|p| p.name == "dsh")
+        .unwrap();
+    assert_eq!(dsh.current_version, "2.0.0-alpha.5");
+    assert!(!dsh.has_update);
+}
+
+#[test]
+fn test_auto_update_history_persistence_and_cap() {
+    use chrono::Utc;
+    use nm_core::auto_update::{
+        load_auto_update_history_from, save_auto_update_history_to, MAX_AUTO_UPDATE_HISTORY,
+    };
+    use nm_core::models::{AutoUpdateRunRecord, AutoUpdateRunTrigger};
+
+    let tmp = TempDir::new().unwrap();
+    let hist_path = tmp.path().join("auto_update_history.json");
+
+    let mut records = Vec::new();
+    for i in 0..(MAX_AUTO_UPDATE_HISTORY + 10) {
+        records.push(AutoUpdateRunRecord {
+            id: format!("run-{i}"),
+            trigger: AutoUpdateRunTrigger::Scheduled,
+            started_at: Utc::now(),
+            finished_at: Utc::now(),
+            duration_ms: 1200,
+            checked_versions: 1,
+            checked_packages: 5,
+            outdated_found: 0,
+            auto_upgrade_enabled: true,
+            upgraded: vec![],
+            failed: vec![],
+            skipped: vec![],
+            error: None,
+            summary: format!("Run #{i}"),
+        });
+    }
+
+    save_auto_update_history_to(&hist_path, &records).unwrap();
+    let loaded = load_auto_update_history_from(&hist_path);
+    assert_eq!(loaded.len(), MAX_AUTO_UPDATE_HISTORY);
+    assert_eq!(loaded[0].id, "run-0");
+}

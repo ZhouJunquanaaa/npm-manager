@@ -35,6 +35,12 @@ A fast, cross-platform desktop application for managing local **Node.js versions
 - **System Mirror Manager (`npm` / `nvm` / `fnm`)**
   View and persistently configure mirrors for `npm` (`~/.npmrc`), `nvm` (shell rc `NVM_NODEJS_ORG_MIRROR` / Windows `settings.txt`), and `fnm` (`FNM_NODE_DIST_MIRROR`). Includes built-in latency probing and one-click switch all / reset to official defaults.
 
+- **Linux Headless CLI & Built-in Web UI (`npm-manager web`)**
+  Ships a single standalone binary with zero GUI/WebKit dependencies and the full React Web UI embedded directly inside. Drop `npm-manager` into `/usr/local/bin` and run `npm-manager web --port 5039` to manage your Linux server's Node versions and global npm packages from any browser (supports `--host`, optional `--token` password protection, and live SSE task streaming), plus terminal commands (`status`, `check`, `upgrade`).
+
+- **Scheduled Update Checks & Auto-Upgrade**
+  Built-in background scheduler (available in both Linux Web CLI and Desktop app) that periodically checks global npm packages and optionally auto-upgrades outdated packages. Configurable from the Web UI or CLI flags: custom interval, enable/disable auto-upgrade, skip breaking Major updates, exclude specific packages, target specific Node versions, optional built-in `npm@latest` auto-upgrade, and persistent run history with per-package version diffs.
+
 - **Signed In-App Hot Updates & Auto Cache Cleanup**
   Powered by `tauri-plugin-updater` with Ed25519 signature verification. Automatically checks for new releases, downloads updates in-app with live progress & cancel support, applies them with a single restart—no manual reinstall wizard needed—and automatically cleans up leftover update installers and stale temp caches in the background on startup to save disk space.
 
@@ -53,6 +59,58 @@ Pre-built installers are published on [GitHub Releases](https://github.com/ZhouJ
 | **macOS (Intel)** | `*_x64.dmg` | Supports in-app hot updates |
 | **Windows (x64)** | `*_x64-setup.exe` | NSIS installer; supports silent in-app hot updates |
 | **Linux (x64)** | `*.AppImage` / `*.deb` | `.AppImage` is recommended for seamless in-place hot updates without `sudo` |
+| **Linux CLI + Web (x64 / ARM64)** | `npm-manager-cli-linux-*.tar.gz` | Standalone headless binary (no GTK/WebKit required), includes embedded Web UI & auto-upgrade daemon |
+
+---
+
+## Linux CLI & Web UI Quick Start
+
+Install the standalone `npm-manager` binary into `/usr/local/bin`:
+
+```bash
+# Example for Linux x86_64 (use aarch64 for ARM64 servers)
+curl -fsSL https://github.com/ZhouJunquanaaa/npm-manager/releases/latest/download/npm-manager-cli-linux-x86_64.tar.gz -o npm-manager.tar.gz
+tar -xzf npm-manager.tar.gz
+sudo install -m 755 npm-manager /usr/local/bin/npm-manager
+rm -f npm-manager npm-manager.tar.gz
+```
+
+Start the Web UI on port `5039` (listens on `0.0.0.0` by default):
+
+```bash
+# Basic Web UI
+npm-manager web --port 5039
+
+# With optional access password + scheduled auto-upgrade every 6 hours (skipping Major bumps)
+npm-manager web --port 5039 --token your-secret --interval 360 --auto-upgrade --skip-major
+
+# Other useful terminal subcommands
+npm-manager status
+npm-manager check
+npm-manager upgrade --skip-major --dry-run
+```
+
+### Optional `systemd` Service (Run in Background on Linux)
+
+```ini
+# ~/.config/systemd/user/npm-manager.service
+[Unit]
+Description=Node & npm Manager Web CLI
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/npm-manager web --port 5039 --interval 360 --auto-upgrade
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now npm-manager.service
+```
 
 ---
 
@@ -60,10 +118,11 @@ Pre-built installers are published on [GitHub Releases](https://github.com/ZhouJ
 
 ```text
 npm-manager/
-├── crates/nm-core/     # Pure Rust core engine (zero GUI dependencies; reusable for CLI/TUI)
-├── src-tauri/          # Tauri 2 desktop layer (IPC commands, task locks, event stream, updater)
-├── src/                # React 19 + TypeScript + Tailwind CSS v4 frontend
-└── .github/workflows/  # Cross-platform CI & signed multi-platform Release workflow
+├── crates/nm-core/     # Pure Rust core engine, shared service, task bus & auto-update scheduler
+├── crates/nm-cli/      # Standalone CLI + Axum Web server with embedded frontend assets
+├── src-tauri/          # Tauri 2 desktop layer (thin IPC adapter + Ed25519 hot updater)
+├── src/                # React 19 + TypeScript + Tailwind CSS v4 frontend (Tauri + Web dual transport)
+└── .github/workflows/  # Cross-platform CI, desktop installers & Linux CLI release workflow
 ```
 
 ---
@@ -93,6 +152,10 @@ cargo test --workspace
 
 # Type-check & build the frontend bundle
 npm run build
+
+# Build standalone CLI + Web binary (embeds dist/)
+cargo build --release -p nm-cli
+./target/release/npm-manager web --port 5039
 
 # Build platform installers locally
 npm run tauri build -- --bundles dmg       # macOS (.dmg)

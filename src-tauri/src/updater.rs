@@ -1,23 +1,10 @@
-use crate::tasks::TaskHandle;
-use nm_core::{EnvContext, LogStream, NmError, Result};
-use serde::Serialize;
+use nm_core::{AppUpdateInfo, EnvContext, LogStream, NmError, Result, TaskHandle};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 use tokio::sync::Mutex;
 use url::Url;
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppUpdateInfo {
-    pub current_version: String,
-    pub has_update: bool,
-    pub latest_version: Option<String>,
-    pub notes: Option<String>,
-    pub pub_date: Option<String>,
-    pub ready_to_restart: bool,
-}
 
 #[derive(Default, Clone)]
 pub struct AppUpdaterState {
@@ -100,6 +87,7 @@ pub async fn check_app_update(
             notes: Some("新版本热更新已准备就绪，重启软件即可生效。".to_string()),
             pub_date: None,
             ready_to_restart: true,
+            hot_update_supported: true,
         });
     }
 
@@ -120,6 +108,7 @@ pub async fn check_app_update(
                 notes,
                 pub_date,
                 ready_to_restart: false,
+                hot_update_supported: true,
             })
         }
         None => {
@@ -131,6 +120,7 @@ pub async fn check_app_update(
                 notes: None,
                 pub_date: None,
                 ready_to_restart: false,
+                hot_update_supported: true,
             })
         }
     }

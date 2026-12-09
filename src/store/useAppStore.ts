@@ -1,15 +1,29 @@
 import { create } from "zustand";
-import { api, parseError } from "../api/tauri";
+import {
+  api,
+  clearStoredWebToken,
+  fetchWebHealth,
+  getStoredWebToken,
+  isTauriRuntime,
+  parseError,
+  setStoredWebToken,
+  verifyWebToken,
+} from "../api/tauri";
 import { reconcilePackageUpdateAfterUpgrade } from "../utils/semver";
 import type {
+  AllUpdatesCheckResult,
   AppConfig,
   AppUpdateInfo,
+  AutoUpdateConfig,
+  AutoUpdateRunRecord,
+  AutoUpdateStatus,
   EnvironmentOverview,
   MirrorStatusOverview,
   NpmPackage,
   PackageUpdateInfo,
   PageId,
   RemoteNodeRelease,
+  RuntimeInfo,
   TaskEvent,
   TaskRecord,
 } from "../types";
@@ -19,6 +33,31 @@ export interface ToastItem {
   kind: "success" | "error" | "info";
   title: string;
   detail?: string | null;
+}
+
+export const DEFAULT_AUTO_UPDATE_CONFIG: AutoUpdateConfig = {
+  enabled: false,
+  intervalMinutes: 360,
+  autoUpgrade: false,
+  skipMajor: false,
+  includeBuiltinNpm: false,
+  excludedPackages: [],
+  targetVersionIds: [],
+};
+
+function mergeCheckResultToMap(
+  prev: Record<string, Record<string, PackageUpdateInfo>>,
+  result: AllUpdatesCheckResult,
+): Record<string, Record<string, PackageUpdateInfo>> {
+  const next = { ...prev };
+  for (const verRes of result.versions) {
+    const freshMap: Record<string, PackageUpdateInfo> = {};
+    for (const item of verRes.packages) {
+      freshMap[item.name] = item;
+    }
+    next[verRes.versionId] = freshMap;
+  }
+  return next;
 }
 
 interface AppStoreState {
@@ -44,6 +83,14 @@ interface AppStoreState {
   activeTaskId: string | null;
   drawerOpen: boolean;
   installManagerModalOpen: boolean;
+  runtimeInfo: RuntimeInfo | null;
+  webAuthRequired: boolean;
+  webAuthenticated: boolean;
+  webAuthChecked: boolean;
+  autoUpdateStatus: AutoUpdateStatus | null;
+  autoUpdateHistory: AutoUpdateRunRecord[];
+  loadingAutoUpdate: boolean;
+  savingAutoUpdate: boolean;
   appVersion: string | null;
   appUpdate: AppUpdateInfo | null;
   checkingAppUpdate: boolean;
@@ -70,6 +117,9 @@ interface AppStoreState {
   dismissToast: (id: string) => void;
 
   initApp: () => Promise<void>;
+  loginWebToken: (token: string) => Promise<string | null>;
+  logoutWebToken: () => void;
+  handleUnauthorized: () => void;
   refreshEnvironment: (force?: boolean) => Promise<void>;
   loadPackages: (versionId: string) => Promise<void>;
   checkVersionUpdates: (versionId: string) => Promise<void>;
@@ -78,6 +128,10 @@ interface AppStoreState {
   loadDiskSize: (versionId: string) => Promise<number | null>;
   loadRemoteReleases: (forceRefresh?: boolean, mirror?: string) => Promise<void>;
   saveConfig: (config: AppConfig) => Promise<void>;
+  loadAutoUpdateState: () => Promise<void>;
+  saveAutoUpdateConfig: (config: AutoUpdateConfig) => Promise<boolean>;
+  triggerAutoUpdateNow: () => Promise<void>;
+  clearAutoUpdateHistory: () => Promise<void>;
   checkAppUpdate: (silent?: boolean) => Promise<void>;
   startAppHotUpdate: () => Promise<void>;
   restartForAppUpdate: () => Promise<void>;
@@ -93,6 +147,7 @@ const DEFAULT_CONFIG: AppConfig = {
   defaultMigrationStrategy: "latest",
   defaultMigrationMode: "copy",
   theme: "system",
+  autoUpdate: DEFAULT_AUTO_UPDATE_CONFIG,
 };
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
@@ -118,6 +173,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   activeTaskId: null,
   drawerOpen: false,
   installManagerModalOpen: false,
+  runtimeInfo: null,
+  webAuthRequired: false,
+  webAuthenticated: isTauriRuntime(),
+  webAuthChecked: isTauriRuntime(),
+  autoUpdateStatus: null,
+  autoUpdateHistory: [],
+  loadingAutoUpdate: false,
+  savingAutoUpdate: false,
   appVersion: null,
   appUpdate: null,
   checkingAppUpdate: false,
@@ -173,19 +236,106 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   dismissToast: (id) =>
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
-  initApp: async () => {
+  handleUnauthorized: () => {
+    if (isTauriRuntime()) return;
+    clearStoredWebToken();
+    set({
+      webAuthRequired: true,
+      webAuthenticated: false,
+      webAuthChecked: true,
+    });
+  },
+
+  loginWebToken: async (token: string) => {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      return "请输入访问密码 (Token)";
+    }
     try {
-      const [cfg, version] = await Promise.all([
+      const ok = await verifyWebToken(trimmed);
+      if (!ok) {
+        return "访问密码错误，请检查启动服务端时设置的 --token";
+      }
+      setStoredWebToken(trimmed);
+      set({
+        webAuthRequired: true,
+        webAuthenticated: true,
+        webAuthChecked: true,
+      });
+      await get().initApp();
+      return null;
+    } catch (err) {
+      return parseError(err).message;
+    }
+  },
+
+  logoutWebToken: () => {
+    clearStoredWebToken();
+    set({
+      webAuthenticated: false,
+      overview: null,
+      packagesByVersion: {},
+      updatesByVersion: {},
+    });
+  },
+
+  initApp: async () => {
+    if (!isTauriRuntime()) {
+      try {
+        const health = await fetchWebHealth();
+        if (health.authRequired) {
+          const stored = getStoredWebToken();
+          if (!stored) {
+            set({
+              appVersion: health.version,
+              webAuthRequired: true,
+              webAuthenticated: false,
+              webAuthChecked: true,
+            });
+            return;
+          }
+          const valid = await verifyWebToken(stored);
+          if (!valid) {
+            clearStoredWebToken();
+            set({
+              appVersion: health.version,
+              webAuthRequired: true,
+              webAuthenticated: false,
+              webAuthChecked: true,
+            });
+            return;
+          }
+        }
+        set({
+          appVersion: health.version,
+          webAuthRequired: health.authRequired,
+          webAuthenticated: true,
+          webAuthChecked: true,
+        });
+      } catch {
+        set({
+          webAuthRequired: false,
+          webAuthenticated: true,
+          webAuthChecked: true,
+        });
+      }
+    }
+
+    try {
+      const [cfg, version, runtimeInfo] = await Promise.all([
         api.getConfig().catch(() => null),
         api.getAppVersion().catch(() => null),
+        api.getRuntimeInfo().catch(() => null),
       ]);
       if (cfg) set({ config: cfg });
       if (version) set({ appVersion: version });
+      if (runtimeInfo) set({ runtimeInfo });
     } catch {
       // ignore fallback to default
     }
     await get().refreshEnvironment(true);
     void get().loadMirrorStatus();
+    void get().loadAutoUpdateState();
     void get().checkAppUpdate(true);
   },
 
@@ -215,11 +365,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     } catch (err) {
       const parsed = parseError(err);
       set({ scanning: false });
-      get().pushToast({
-        kind: "error",
-        title: "环境探测失败",
-        detail: parsed.message,
-      });
+      if (parsed.code !== "UNAUTHORIZED") {
+        get().pushToast({
+          kind: "error",
+          title: "环境探测失败",
+          detail: parsed.message,
+        });
+      }
     }
   },
 
@@ -238,11 +390,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         loadingPackagesFor:
           s.loadingPackagesFor === versionId ? null : s.loadingPackagesFor,
       }));
-      get().pushToast({
-        kind: "error",
-        title: "加载全局包列表失败",
-        detail: parsed.message,
-      });
+      if (parsed.code !== "UNAUTHORIZED") {
+        get().pushToast({
+          kind: "error",
+          title: "加载全局包列表失败",
+          detail: parsed.message,
+        });
+      }
     }
   },
 
@@ -344,6 +498,101 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  loadAutoUpdateState: async () => {
+    set({ loadingAutoUpdate: true });
+    try {
+      const [status, history] = await Promise.all([
+        api.getAutoUpdateStatus(),
+        api.getAutoUpdateHistory(),
+      ]);
+      set((s) => {
+        const shouldHydrateUpdates =
+          status.latestUpdates && Object.keys(s.updatesByVersion).length === 0;
+        return {
+          autoUpdateStatus: status,
+          autoUpdateHistory: history,
+          loadingAutoUpdate: false,
+          config: { ...s.config, autoUpdate: status.config },
+          updatesByVersion: shouldHydrateUpdates
+            ? mergeCheckResultToMap(s.updatesByVersion, status.latestUpdates!)
+            : s.updatesByVersion,
+          lastUpdateCheckRegistry:
+            shouldHydrateUpdates && status.latestUpdates
+              ? status.latestUpdates.registryUsed
+              : s.lastUpdateCheckRegistry,
+        };
+      });
+    } catch {
+      set({ loadingAutoUpdate: false });
+    }
+  },
+
+  saveAutoUpdateConfig: async (autoCfg) => {
+    set({ savingAutoUpdate: true });
+    try {
+      const updated = await api.updateAutoUpdateConfig(autoCfg);
+      set((s) => ({
+        autoUpdateStatus: updated,
+        savingAutoUpdate: false,
+        config: { ...s.config, autoUpdate: updated.config },
+      }));
+      get().pushToast({
+        kind: "success",
+        title: "定时自动更新配置已保存",
+        detail: updated.config.enabled
+          ? `每 ${updated.config.intervalMinutes} 分钟检查一次（${updated.config.autoUpgrade ? "自动升级" : "仅检查通知"}）`
+          : "已关闭后台定时检查",
+      });
+      return true;
+    } catch (err) {
+      const parsed = parseError(err);
+      set({ savingAutoUpdate: false });
+      get().pushToast({
+        kind: "error",
+        title: "保存定时配置失败",
+        detail: parsed.message,
+      });
+      return false;
+    }
+  },
+
+  triggerAutoUpdateNow: async () => {
+    try {
+      await api.triggerAutoUpdateNow();
+      set({ drawerOpen: true });
+    } catch (err) {
+      const parsed = parseError(err);
+      get().pushToast({
+        kind: "error",
+        title: "触发检查/自动升级失败",
+        detail: parsed.message,
+      });
+    }
+  },
+
+  clearAutoUpdateHistory: async () => {
+    try {
+      await api.clearAutoUpdateHistory();
+      set((s) => ({
+        autoUpdateHistory: [],
+        autoUpdateStatus: s.autoUpdateStatus
+          ? { ...s.autoUpdateStatus, lastResult: null }
+          : null,
+      }));
+      get().pushToast({
+        kind: "success",
+        title: "已清空自动更新历史记录",
+      });
+    } catch (err) {
+      const parsed = parseError(err);
+      get().pushToast({
+        kind: "error",
+        title: "清空历史记录失败",
+        detail: parsed.message,
+      });
+    }
+  },
+
   checkAppUpdate: async (silent = false) => {
     if (get().checkingAppUpdate) return;
     set({ checkingAppUpdate: true, appUpdateError: null });
@@ -373,7 +622,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         checkingAppUpdate: false,
         appUpdateError: silent ? null : parsed.message,
       });
-      if (!silent) {
+      if (!silent && parsed.code !== "UNAUTHORIZED") {
         get().pushToast({
           kind: "error",
           title: "检查软件更新失败",
@@ -416,11 +665,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       case "started": {
         set((s) => {
           const shouldOpenDrawer =
-            event.task.kind !== "updateApp" || !s.appUpdateModalOpen;
+            (event.task.kind !== "updateApp" || !s.appUpdateModalOpen) &&
+            event.task.kind !== "autoUpdate";
+          const nextAutoStatus =
+            event.task.kind === "autoUpdate" && s.autoUpdateStatus
+              ? { ...s.autoUpdateStatus, running: true }
+              : s.autoUpdateStatus;
+
           if (s.tasks.some((t) => t.id === event.task.id)) {
             return {
               activeTaskId: event.task.id,
               drawerOpen: shouldOpenDrawer ? true : s.drawerOpen,
+              autoUpdateStatus: nextAutoStatus,
             };
           }
           const record: TaskRecord = {
@@ -437,6 +693,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             tasks: [record, ...s.tasks.slice(0, 29)],
             activeTaskId: record.id,
             drawerOpen: shouldOpenDrawer ? true : s.drawerOpen,
+            autoUpdateStatus: nextAutoStatus,
           };
         });
         break;
@@ -551,19 +808,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           }
         }
         set((s) => {
-          const nextUpdates = { ...s.updatesByVersion };
+          let nextUpdates = s.updatesByVersion;
           let nextRegistry = s.lastUpdateCheckRegistry;
           let nextChecking = s.checkingUpdatesFor;
 
           if (event.updateCheckResult) {
-            for (const verRes of event.updateCheckResult.versions) {
-              const freshMap: Record<string, PackageUpdateInfo> = {};
-              for (const item of verRes.packages) {
-                freshMap[item.name] = item;
-              }
-              // Full replacement guarantees any previously failed package that now succeeds has its error cleared
-              nextUpdates[verRes.versionId] = freshMap;
-            }
+            nextUpdates = mergeCheckResultToMap(
+              s.updatesByVersion,
+              event.updateCheckResult,
+            );
             nextRegistry = event.updateCheckResult.registryUsed;
             nextChecking = null;
           } else if (finishedTask?.kind === "checkUpdates") {
@@ -603,11 +856,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           title:
             finishedTask?.kind === "checkUpdates"
               ? "检查更新完成"
-              : finishedTask?.kind === "installManager"
-                ? "版本管理器安装完成"
-                : finishedTask?.kind === "updateApp"
-                  ? "热更新已就绪"
-                  : "任务完成",
+              : finishedTask?.kind === "autoUpdate"
+                ? "定时自动更新完成"
+                : finishedTask?.kind === "installManager"
+                  ? "版本管理器安装完成"
+                  : finishedTask?.kind === "updateApp"
+                    ? "热更新已就绪"
+                    : "任务完成",
           detail: event.message,
         });
 
@@ -630,6 +885,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           set({ installManagerModalOpen: false });
           void get().refreshEnvironment(true);
           void get().loadMirrorStatus();
+        } else if (finishedTask?.kind === "autoUpdate") {
+          void get().loadAutoUpdateState();
+          if (upgradedVersionIds.size > 0) {
+            void get().refreshEnvironment(true);
+            for (const vid of upgradedVersionIds) {
+              void get().loadPackages(vid);
+            }
+          }
         } else if (finishedTask?.kind !== "checkUpdates") {
           void get().refreshEnvironment(true);
           if (targetVersionId) {
@@ -674,7 +937,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           title: event.error.message,
           detail: event.error.hint,
         });
-        if (
+        if (failedTask?.kind === "autoUpdate") {
+          void get().loadAutoUpdateState();
+        } else if (
           failedTask?.kind !== "checkUpdates" &&
           failedTask?.kind !== "updateApp"
         ) {
@@ -699,7 +964,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           kind: "info",
           title: "任务已取消",
         });
-        if (cancelledTask?.kind !== "checkUpdates") {
+        if (cancelledTask?.kind === "autoUpdate") {
+          void get().loadAutoUpdateState();
+        } else if (cancelledTask?.kind !== "checkUpdates") {
           void get().refreshEnvironment(true);
         }
         break;

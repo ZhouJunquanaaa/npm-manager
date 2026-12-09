@@ -35,6 +35,7 @@ export function SettingsPage() {
   );
   const appVersion = useAppStore((s) => s.appVersion);
   const appUpdate = useAppStore((s) => s.appUpdate);
+  const runtimeInfo = useAppStore((s) => s.runtimeInfo);
   const checkingAppUpdate = useAppStore((s) => s.checkingAppUpdate);
   const checkAppUpdate = useAppStore((s) => s.checkAppUpdate);
   const setAppUpdateModalOpen = useAppStore((s) => s.setAppUpdateModalOpen);
@@ -64,6 +65,7 @@ export function SettingsPage() {
     try {
       await saveConfig({
         ...draft,
+        autoUpdate: config.autoUpdate,
         nodeMirror: draft.nodeMirror.trim() || "https://nodejs.org/dist",
         npmRegistry: draft.npmRegistry?.trim() || null,
         customNvmDir: draft.customNvmDir?.trim() || null,
@@ -309,15 +311,17 @@ export function SettingsPage() {
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              软件版本与热更新
+              {runtimeInfo?.mode === "web" ? "Web CLI 版本检查" : "软件版本与热更新"}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               当前版本{" "}
               <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                v{appVersion ?? "0.1.6"}
+                v{appVersion ?? "0.1.7"}
               </span>
               {" · "}
-              检测到新版本后将静默下载并签名校验，重启应用即可直接生效
+              {runtimeInfo?.mode === "web"
+                ? `运行于 Web CLI 模式 (${runtimeInfo.host ?? "0.0.0.0"}:${runtimeInfo.port ?? 5039})`
+                : "检测到新版本后将静默下载并签名校验，重启应用即可直接生效"}
             </p>
           </div>
 
@@ -344,7 +348,9 @@ export function SettingsPage() {
                 )}
                 {runningAppUpdate
                   ? "查看热更新进度"
-                  : `热更新至 v${appUpdate.latestVersion}`}
+                  : runtimeInfo?.mode === "web"
+                    ? `查看新版本 v${appUpdate.latestVersion}`
+                    : `热更新至 v${appUpdate.latestVersion}`}
               </button>
             ) : null}
 

@@ -33,6 +33,12 @@
 - **npm / nvm / fnm 系统镜像源管理**
   可视化查看并持久化修改 `npm`（`~/.npmrc`）、`nvm`（Shell `NVM_NODEJS_ORG_MIRROR` / Windows `settings.txt`）与 `fnm`（`FNM_NODE_DIST_MIRROR`）的镜像源，支持一键测速及全部切换国内镜像 / 恢复官方源。
 
+- **Linux 无头 CLI 与内置网页端（`npm-manager web`）**
+  提供零 GUI/WebKit 依赖的单文件可执行程序 `npm-manager`，完整内嵌前端页面资源。放入 `/usr/local/bin` 后执行 `npm-manager web --port 5039` 即可在浏览器远程管理服务器上的 Node 版本与全局 npm 包（默认监听 `0.0.0.0`，支持 `--token` 访问密码保护与 SSE 实时任务流），同时提供 `status`、`check`、`upgrade` 终端子命令。
+
+- **定时检查包更新与自动升级**
+  Web CLI 服务端与桌面端均内置后台定时调度器，可在网页端或 CLI 启动参数中配置：自定义检查周期、开启/关闭发现更新自动升级、跳过大版本更新（Major）、排除特定包、限定作用的 Node 版本、是否自动升级内置 `npm@latest`，并持久化保存最近 50 次执行历史与升级前后版本详情。
+
 - **软件内 Ed25519 签名热更新与启动自动清理缓存**
   基于 `tauri-plugin-updater` 实现自动检查更新与签名校验，应用内实时展示下载进度并支持随时取消，下载完成后一键重启即可生效，无需手动重装；每次启动后会在后台自动清理残留的历史更新安装包（含 Windows NSIS 临时安装目录）与过期缓存，节省磁盘空间。
 
@@ -51,6 +57,58 @@
 | **macOS (Intel)** | `*_x64.dmg` | 支持软件内热更新 |
 | **Windows (x64)** | `*_x64-setup.exe` | NSIS 安装包，支持静默热更新 |
 | **Linux (x64)** | `*.AppImage` / `*.deb` | 推荐使用 `.AppImage`，免 `sudo` 直接支持原地热更新 |
+| **Linux CLI + 网页端 (x64 / ARM64)** | `npm-manager-cli-linux-*.tar.gz` | 单文件无头二进制（免 GTK/WebKit 依赖），内嵌完整网页端与后台定时自动升级 |
+
+---
+
+## Linux CLI 与网页端快速使用
+
+下载并安装 `npm-manager` 到 `/usr/local/bin`：
+
+```bash
+# 以 Linux x86_64 为例（ARM64 服务器请改为 aarch64）
+curl -fsSL https://github.com/ZhouJunquanaaa/npm-manager/releases/latest/download/npm-manager-cli-linux-x86_64.tar.gz -o npm-manager.tar.gz
+tar -xzf npm-manager.tar.gz
+sudo install -m 755 npm-manager /usr/local/bin/npm-manager
+rm -f npm-manager npm-manager.tar.gz
+```
+
+一键启动网页端（默认监听 `0.0.0.0:5039`）：
+
+```bash
+# 基础启动
+npm-manager web --port 5039
+
+# 开启访问密码保护 + 每 6 小时定时检查并自动升级（跳过大版本 Major 更新）
+npm-manager web --port 5039 --token your-secret --interval 360 --auto-upgrade --skip-major
+
+# 常用终端子命令
+npm-manager status
+npm-manager check
+npm-manager upgrade --skip-major --dry-run
+```
+
+### 可选：`systemd` 后台常驻服务示例
+
+```ini
+# ~/.config/systemd/user/npm-manager.service
+[Unit]
+Description=Node & npm Manager Web CLI
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/npm-manager web --port 5039 --interval 360 --auto-upgrade
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now npm-manager.service
+```
 
 ---
 
@@ -58,10 +116,11 @@
 
 ```text
 npm-manager/
-├── crates/nm-core/     # 纯 Rust 核心引擎（零 GUI 依赖，可扩展 CLI/TUI）
-├── src-tauri/          # Tauri 2 桌面端适配层（IPC 命令、后台任务锁、事件流与热更新）
-├── src/                # React 19 + TypeScript + Tailwind CSS v4 前端界面
-└── .github/workflows/  # macOS / Windows / Linux 跨平台测试与签名发布 CI
+├── crates/nm-core/     # 纯 Rust 核心引擎、共享服务层、广播任务中心与定时自动更新调度器
+├── crates/nm-cli/      # 独立 CLI 与 Axum Web 服务（单文件内嵌前端静态资源）
+├── src-tauri/          # Tauri 2 桌面端薄适配层（IPC 桥接与 Ed25519 热更新）
+├── src/                # React 19 + TypeScript + Tailwind CSS v4 前端（兼容桌面端与网页端）
+└── .github/workflows/  # 跨平台测试、三端桌面安装包与 Linux CLI 发布流水线
 ```
 
 ---
@@ -91,6 +150,10 @@ cargo test --workspace
 
 # 前端类型检查与生产构建
 npm run build
+
+# 构建单文件 CLI + Web 二进制（自动内嵌 dist/ 静态资源）
+cargo build --release -p nm-cli
+./target/release/npm-manager web --port 5039
 
 # 构建跨平台桌面安装包
 npm run tauri build -- --bundles dmg       # macOS (.dmg)

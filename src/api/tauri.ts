@@ -3,6 +3,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppConfig,
   AppUpdateInfo,
+  AutoUpdateConfig,
+  AutoUpdateRunRecord,
+  AutoUpdateStatus,
   EnvironmentOverview,
   ErrorPayload,
   ManagerInstallerKind,
@@ -16,10 +19,147 @@ import type {
   MirrorTarget,
   NpmPackage,
   RemoteNodeRelease,
+  RuntimeInfo,
   TaskEvent,
   TaskSummary,
   UpgradeTargetGroup,
 } from "../types";
+
+const WEB_TOKEN_STORAGE_KEY = "npm-manager:web-token";
+
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function getStoredWebToken(): string | null {
+  try {
+    const val = window.localStorage.getItem(WEB_TOKEN_STORAGE_KEY);
+    return val && val.trim().length > 0 ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredWebToken(token: string): void {
+  try {
+    window.localStorage.setItem(WEB_TOKEN_STORAGE_KEY, token.trim());
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearStoredWebToken(): void {
+  try {
+    window.localStorage.removeItem(WEB_TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function subscribeUnauthorized(cb: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(cb);
+  return () => {
+    unauthorizedListeners.delete(cb);
+  };
+}
+
+function notifyUnauthorized() {
+  for (const cb of unauthorizedListeners) {
+    cb();
+  }
+}
+
+export interface WebHealthInfo {
+  ok: boolean;
+  mode: string;
+  version: string;
+  authRequired: boolean;
+}
+
+export async function fetchWebHealth(): Promise<WebHealthInfo> {
+  const res = await fetch("/api/health", { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`服务不可用 (HTTP ${res.status})`);
+  }
+  return (await res.json()) as WebHealthInfo;
+}
+
+export async function verifyWebToken(token: string): Promise<boolean> {
+  const res = await fetch("/api/auth/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token }),
+  });
+  return res.ok;
+}
+
+async function callBackend<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  if (isTauriRuntime()) {
+    return invoke<T>(command, args);
+  }
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  const token = getStoredWebToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`/api/rpc/${encodeURIComponent(command)}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(args ?? {}),
+  });
+
+  if (res.status === 401) {
+    notifyUnauthorized();
+    let payload: ErrorPayload = {
+      code: "UNAUTHORIZED",
+      message: "访问未授权，请输入正确的访问密码 (Token)",
+      hint: null,
+    };
+    try {
+      payload = (await res.json()) as ErrorPayload;
+    } catch {
+      // keep default
+    }
+    throw payload;
+  }
+
+  if (!res.ok) {
+    let payload: ErrorPayload = {
+      code: "HTTP_ERROR",
+      message: `请求失败 (HTTP ${res.status})`,
+      hint: null,
+    };
+    try {
+      const parsed = (await res.json()) as Partial<ErrorPayload>;
+      if (parsed && typeof parsed.message === "string") {
+        payload = {
+          code: parsed.code ?? "HTTP_ERROR",
+          message: parsed.message,
+          hint: parsed.hint ?? null,
+        };
+      }
+    } catch {
+      // keep fallback
+    }
+    throw payload;
+  }
+
+  const text = await res.text();
+  if (!text) {
+    return undefined as T;
+  }
+  return JSON.parse(text) as T;
+}
 
 export function parseError(err: unknown): ErrorPayload {
   if (err && typeof err === "object" && "message" in err && "code" in err) {
@@ -38,16 +178,16 @@ export function parseError(err: unknown): ErrorPayload {
 
 export const api = {
   scanEnvironment: (force = true) =>
-    invoke<EnvironmentOverview>("scan_environment", { force }),
+    callBackend<EnvironmentOverview>("scan_environment", { force }),
 
   listPackages: (versionId: string) =>
-    invoke<NpmPackage[]>("list_packages", { versionId }),
+    callBackend<NpmPackage[]>("list_packages", { versionId }),
 
   getVersionDiskSize: (versionId: string) =>
-    invoke<number>("get_version_disk_size", { versionId }),
+    callBackend<number>("get_version_disk_size", { versionId }),
 
   getRemoteReleases: (forceRefresh = false, mirror?: string) =>
-    invoke<RemoteNodeRelease[]>("get_remote_releases", {
+    callBackend<RemoteNodeRelease[]>("get_remote_releases", {
       forceRefresh,
       mirror: mirror ?? null,
     }),
@@ -60,7 +200,7 @@ export const api = {
     migrationStrategy?: MigrationVersionStrategy | null;
     migrationMode?: MigrationMode | null;
   }) =>
-    invoke<TaskSummary>("install_node_version", {
+    callBackend<TaskSummary>("install_node_version", {
       providerId: params.providerId,
       version: params.version,
       mirror: params.mirror ?? null,
@@ -70,81 +210,125 @@ export const api = {
     }),
 
   uninstallNodeVersion: (versionId: string) =>
-    invoke<TaskSummary>("uninstall_node_version", { versionId }),
+    callBackend<TaskSummary>("uninstall_node_version", { versionId }),
 
   setDefaultNodeVersion: (versionId: string) =>
-    invoke<EnvironmentOverview>("set_default_node_version", { versionId }),
+    callBackend<EnvironmentOverview>("set_default_node_version", { versionId }),
 
   installGlobalPackages: (
     versionId: string,
     specs: string[],
     registry?: string | null,
   ) =>
-    invoke<TaskSummary>("install_global_packages", {
+    callBackend<TaskSummary>("install_global_packages", {
       versionId,
       specs,
       registry: registry ?? null,
     }),
 
   uninstallGlobalPackages: (versionId: string, names: string[]) =>
-    invoke<TaskSummary>("uninstall_global_packages", { versionId, names }),
+    callBackend<TaskSummary>("uninstall_global_packages", { versionId, names }),
 
   planMigration: (sourceVersionId: string, targetVersionId: string) =>
-    invoke<MigrationPlan>("plan_migration", {
+    callBackend<MigrationPlan>("plan_migration", {
       sourceVersionId,
       targetVersionId,
     }),
 
   startMigration: (request: MigrationRequest) =>
-    invoke<TaskSummary>("start_migration", { request }),
+    callBackend<TaskSummary>("start_migration", { request }),
 
-  cancelTask: (taskId: string) => invoke<boolean>("cancel_task", { taskId }),
+  cancelTask: (taskId: string) =>
+    callBackend<boolean>("cancel_task", { taskId }),
 
-  getConfig: () => invoke<AppConfig>("get_config"),
+  getConfig: () => callBackend<AppConfig>("get_config"),
 
   updateConfig: (config: AppConfig) =>
-    invoke<AppConfig>("update_config", { config }),
+    callBackend<AppConfig>("update_config", { config }),
 
-  getMirrorStatus: () => invoke<MirrorStatusOverview>("get_mirror_status"),
+  getMirrorStatus: () => callBackend<MirrorStatusOverview>("get_mirror_status"),
 
   setMirror: (target: MirrorTarget, url: string) =>
-    invoke<MirrorStatusOverview>("set_mirror", { target, url }),
+    callBackend<MirrorStatusOverview>("set_mirror", { target, url }),
 
   applyMirrorPresetAll: (npmUrl: string, nodeUrl: string) =>
-    invoke<MirrorStatusOverview>("apply_mirror_preset_all", {
+    callBackend<MirrorStatusOverview>("apply_mirror_preset_all", {
       npmUrl,
       nodeUrl,
     }),
 
   probeMirrors: (urls: string[]) =>
-    invoke<MirrorLatencyResult[]>("probe_mirrors", { urls }),
+    callBackend<MirrorLatencyResult[]>("probe_mirrors", { urls }),
 
   checkPackageUpdates: (versionId?: string | null, registry?: string | null) =>
-    invoke<TaskSummary>("check_package_updates", {
+    callBackend<TaskSummary>("check_package_updates", {
       versionId: versionId ?? null,
       registry: registry ?? null,
     }),
 
   upgradePackages: (targets: UpgradeTargetGroup[], registry?: string | null) =>
-    invoke<TaskSummary>("upgrade_packages", {
+    callBackend<TaskSummary>("upgrade_packages", {
       targets,
       registry: registry ?? null,
     }),
 
   getManagerInstallerOptions: () =>
-    invoke<ManagerInstallerOption[]>("get_manager_installer_options"),
+    callBackend<ManagerInstallerOption[]>("get_manager_installer_options"),
 
   installNodeManager: (manager: ManagerInstallerKind) =>
-    invoke<TaskSummary>("install_node_manager", { manager }),
+    callBackend<TaskSummary>("install_node_manager", { manager }),
 
-  getAppVersion: () => invoke<string>("get_app_version"),
+  getAutoUpdateStatus: () =>
+    callBackend<AutoUpdateStatus>("get_auto_update_status"),
 
-  checkAppUpdate: () => invoke<AppUpdateInfo>("check_app_update"),
+  updateAutoUpdateConfig: (config: AutoUpdateConfig) =>
+    callBackend<AutoUpdateStatus>("update_auto_update_config", { config }),
 
-  installAppUpdate: () => invoke<TaskSummary>("install_app_update"),
+  getAutoUpdateHistory: () =>
+    callBackend<AutoUpdateRunRecord[]>("get_auto_update_history"),
 
-  restartApp: () => invoke<void>("restart_app"),
+  clearAutoUpdateHistory: () =>
+    callBackend<void>("clear_auto_update_history"),
 
-  listenTaskEvents: (handler: (event: TaskEvent) => void): Promise<UnlistenFn> =>
-    listen<TaskEvent>("task:event", (ev) => handler(ev.payload)),
+  triggerAutoUpdateNow: () =>
+    callBackend<TaskSummary>("trigger_auto_update_now"),
+
+  getRuntimeInfo: () => callBackend<RuntimeInfo>("get_runtime_info"),
+
+  getAppVersion: () => callBackend<string>("get_app_version"),
+
+  checkAppUpdate: () => callBackend<AppUpdateInfo>("check_app_update"),
+
+  installAppUpdate: () => callBackend<TaskSummary>("install_app_update"),
+
+  restartApp: () => callBackend<void>("restart_app"),
+
+  listenTaskEvents: async (
+    handler: (event: TaskEvent) => void,
+  ): Promise<UnlistenFn> => {
+    if (isTauriRuntime()) {
+      return listen<TaskEvent>("task:event", (ev) => handler(ev.payload));
+    }
+
+    const token = getStoredWebToken();
+    const url = token
+      ? `/api/events?token=${encodeURIComponent(token)}`
+      : "/api/events";
+    const es = new EventSource(url);
+
+    const onTask = (ev: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(ev.data) as TaskEvent;
+        handler(parsed);
+      } catch {
+        // ignore malformed event frames
+      }
+    };
+    es.addEventListener("task", onTask);
+
+    return () => {
+      es.removeEventListener("task", onTask);
+      es.close();
+    };
+  },
 };

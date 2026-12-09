@@ -1,11 +1,13 @@
 import { useEffect } from "react";
 import { Download, Loader2, RotateCw, Sparkles, X } from "lucide-react";
-import { api } from "./api/tauri";
+import { api, isTauriRuntime, subscribeUnauthorized } from "./api/tauri";
 import { AppUpdateModal } from "./components/AppUpdateModal";
 import { InstallManagerModal } from "./components/InstallManagerModal";
 import { Sidebar } from "./components/Sidebar";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { ToastContainer } from "./components/ToastContainer";
+import { WebAuthModal } from "./components/WebAuthModal";
+import { AutoUpdatePage } from "./pages/AutoUpdatePage";
 import { MigratePage } from "./pages/MigratePage";
 import { MirrorsPage } from "./pages/MirrorsPage";
 import { PackagesPage } from "./pages/PackagesPage";
@@ -19,6 +21,10 @@ export function App() {
   const theme = useAppStore((s) => s.config.theme);
   const initApp = useAppStore((s) => s.initApp);
   const handleTaskEvent = useAppStore((s) => s.handleTaskEvent);
+  const handleUnauthorized = useAppStore((s) => s.handleUnauthorized);
+  const webAuthRequired = useAppStore((s) => s.webAuthRequired);
+  const webAuthenticated = useAppStore((s) => s.webAuthenticated);
+  const webAuthChecked = useAppStore((s) => s.webAuthChecked);
   const appUpdate = useAppStore((s) => s.appUpdate);
   const appUpdateBannerDismissed = useAppStore(
     (s) => s.appUpdateBannerDismissed,
@@ -31,11 +37,19 @@ export function App() {
   const runningUpdateTask = tasks.find(
     (t) => t.kind === "updateApp" && t.status === "running",
   );
+  const canHotUpdate =
+    appUpdate?.hotUpdateSupported !== false && isTauriRuntime();
 
   useEffect(() => {
+    const unsub = subscribeUnauthorized(handleUnauthorized);
+    void initApp();
+    return () => unsub();
+  }, [initApp, handleUnauthorized]);
+
+  useEffect(() => {
+    if (!webAuthenticated) return;
     let cancelled = false;
     let unlisten: (() => void) | null = null;
-    void initApp();
     void api
       .listenTaskEvents((event) => {
         if (!cancelled) {
@@ -50,14 +64,14 @@ export function App() {
         }
       })
       .catch(() => {
-        // Running outside Tauri webview (e.g. plain browser preview)
+        // ignore outside supported transport
       });
 
     return () => {
       cancelled = true;
       if (unlisten) unlisten();
     };
-  }, [initApp, handleTaskEvent]);
+  }, [webAuthenticated, handleTaskEvent]);
 
   // Apply dark/light theme class cleanly
   useEffect(() => {
@@ -82,6 +96,19 @@ export function App() {
     return () => media.removeEventListener("change", onChange);
   }, [theme]);
 
+  if (!isTauriRuntime() && !webAuthChecked) {
+    return (
+      <div className="h-full w-full flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400 text-xs gap-2">
+        <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
+        <span>正在连接 npm-manager Web 服务...</span>
+      </div>
+    );
+  }
+
+  if (!isTauriRuntime() && webAuthRequired && !webAuthenticated) {
+    return <WebAuthModal />;
+  }
+
   return (
     <div className="h-full flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden">
       <Sidebar />
@@ -101,11 +128,13 @@ export function App() {
                   : runningUpdateTask
                     ? runningUpdateTask.progress?.label ??
                       `正在后台下载热更新 v${appUpdate.latestVersion ?? ""}...`
-                    : `发现新版本 v${appUpdate.latestVersion ?? ""}（当前 v${appUpdate.currentVersion}），支持一键热更新`}
+                    : canHotUpdate
+                      ? `发现新版本 v${appUpdate.latestVersion ?? ""}（当前 v${appUpdate.currentVersion}），支持一键热更新`
+                      : `发现新版本 v${appUpdate.latestVersion ?? ""}（当前 v${appUpdate.currentVersion}），可前往 GitHub Releases 更新 CLI`}
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              {appUpdate.readyToRestart ? (
+              {appUpdate.readyToRestart && canHotUpdate ? (
                 <button
                   type="button"
                   onClick={() => void restartForAppUpdate()}
@@ -121,7 +150,11 @@ export function App() {
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
                 >
                   <Download className="w-3 h-3" />
-                  {runningUpdateTask ? "查看进度" : "查看并热更新"}
+                  {runningUpdateTask
+                    ? "查看进度"
+                    : canHotUpdate
+                      ? "查看并热更新"
+                      : "查看更新"}
                 </button>
               )}
               <button
@@ -141,6 +174,7 @@ export function App() {
           {activePage === "install" && <RemoteInstallPage />}
           {activePage === "migrate" && <MigratePage />}
           {activePage === "mirrors" && <MirrorsPage />}
+          {activePage === "autoUpdate" && <AutoUpdatePage />}
           {activePage === "settings" && <SettingsPage />}
         </main>
         <TaskDrawer />

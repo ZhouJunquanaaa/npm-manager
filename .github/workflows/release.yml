@@ -132,9 +132,89 @@ jobs:
           path: release-staging/*
           if-no-files-found: error
 
+  build-cli:
+    name: Build CLI (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86_64 CLI + Web
+            os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            archive_name: npm-manager-cli-linux-x86_64.tar.gz
+            artifact_name: cli-linux-x86_64
+            cross_arm64: false
+
+          - label: Linux ARM64 CLI + Web
+            os: ubuntu-22.04
+            rust_target: aarch64-unknown-linux-gnu
+            archive_name: npm-manager-cli-linux-aarch64.tar.gz
+            artifact_name: cli-linux-aarch64
+            cross_arm64: true
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Install ARM64 cross-compiler
+        if: matrix.cross_arm64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build embedded Web UI assets
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build npm-manager CLI binary (${{ matrix.rust_target }})
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+        run: cargo build --release -p nm-cli --target ${{ matrix.rust_target }}
+
+      - name: Package CLI binary archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p cli-staging
+          BIN_PATH="target/${{ matrix.rust_target }}/release/npm-manager"
+          chmod +x "$BIN_PATH"
+          if [[ "${{ matrix.cross_arm64 }}" == "false" ]]; then
+            "$BIN_PATH" --version
+            strip "$BIN_PATH" || true
+          else
+            aarch64-linux-gnu-strip "$BIN_PATH" || true
+          fi
+          tar -czf "cli-staging/${{ matrix.archive_name }}" -C "target/${{ matrix.rust_target }}/release" npm-manager
+          ls -lh cli-staging
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: cli-staging/*
+          if-no-files-found: error
+
   publish-release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build-cli]
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform artifacts
@@ -245,5 +325,6 @@ jobs:
             release-upload/*.deb
             release-upload/*.AppImage
             release-upload/*.app.tar.gz
+            release-upload/npm-manager-cli-*.tar.gz
             release-upload/*.sig
             release-upload/latest.json

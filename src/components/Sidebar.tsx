@@ -5,11 +5,13 @@ import {
   HardDrive,
   Hexagon,
   Loader2,
+  LogOut,
   Package,
   RefreshCw,
   RotateCw,
   Settings,
   Sparkles,
+  Timer,
   Wrench,
 } from "lucide-react";
 import clsx from "clsx";
@@ -23,6 +25,7 @@ const NAV_ITEMS: { id: PageId; label: string; icon: typeof HardDrive }[] = [
   { id: "install", label: "获取与安装", icon: Download },
   { id: "migrate", label: "一键迁移包", icon: ArrowLeftRight },
   { id: "mirrors", label: "镜像源配置", icon: Globe },
+  { id: "autoUpdate", label: "定时自动更新", icon: Timer },
   { id: "settings", label: "环境与设置", icon: Settings },
 ];
 
@@ -43,6 +46,10 @@ export function Sidebar() {
   const checkAppUpdate = useAppStore((s) => s.checkAppUpdate);
   const setAppUpdateModalOpen = useAppStore((s) => s.setAppUpdateModalOpen);
   const restartForAppUpdate = useAppStore((s) => s.restartForAppUpdate);
+  const autoUpdateStatus = useAppStore((s) => s.autoUpdateStatus);
+  const runtimeInfo = useAppStore((s) => s.runtimeInfo);
+  const webAuthRequired = useAppStore((s) => s.webAuthRequired);
+  const logoutWebToken = useAppStore((s) => s.logoutWebToken);
 
   const hasNoManager =
     overview !== null &&
@@ -71,10 +78,17 @@ export function Sidebar() {
           <h1 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
             Node &amp; npm Manager
           </h1>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-            {overview
-              ? `${osDisplayName(overview.os)} · ${overview.arch}`
-              : "正在探测本地环境..."}
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
+            <span className="truncate">
+              {overview
+                ? `${osDisplayName(overview.os)} · ${overview.arch}`
+                : "正在探测本地环境..."}
+            </span>
+            {runtimeInfo?.mode === "web" && (
+              <span className="shrink-0 px-1.5 py-0.2 rounded text-[9px] font-semibold uppercase tracking-wide bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30">
+                Web
+              </span>
+            )}
           </p>
         </div>
       </div>
@@ -182,6 +196,21 @@ export function Sidebar() {
                   {totalOutdated}
                 </span>
               )}
+              {item.id === "autoUpdate" && autoUpdateStatus?.running && (
+                <Loader2 className="w-3 h-3 shrink-0 text-emerald-500 animate-spin" />
+              )}
+              {item.id === "autoUpdate" &&
+                !autoUpdateStatus?.running &&
+                autoUpdateStatus?.config.enabled && (
+                  <span
+                    title={
+                      autoUpdateStatus.config.autoUpgrade
+                        ? "定时自动升级已开启"
+                        : "定时检查已开启"
+                    }
+                    className="shrink-0 w-2 h-2 rounded-full bg-emerald-500"
+                  />
+                )}
             </button>
           );
         })}
@@ -207,9 +236,21 @@ export function Sidebar() {
         )}
 
         <div className="flex items-center justify-between gap-2 pt-0.5">
-          <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
-            {appVersion ? `v${appVersion}` : "v0.1.6"}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
+              {appVersion ? `v${appVersion}` : "v0.1.7"}
+            </span>
+            {runtimeInfo?.mode === "web" && webAuthRequired && (
+              <button
+                type="button"
+                onClick={logoutWebToken}
+                title="退出登录并清除本地访问密码"
+                className="p-0.5 rounded text-slate-400 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <LogOut className="w-3 h-3" />
+              </button>
+            )}
+          </div>
           {appUpdate?.readyToRestart ? (
             <button
               type="button"

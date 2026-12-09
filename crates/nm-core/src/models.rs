@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -304,6 +305,161 @@ pub struct AppConfig {
     #[serde(default)]
     pub default_migration_mode: MigrationMode,
     pub theme: String,
+    #[serde(default)]
+    pub auto_update: AutoUpdateConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoUpdateConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_auto_update_interval_minutes")]
+    pub interval_minutes: u64,
+    #[serde(default)]
+    pub auto_upgrade: bool,
+    #[serde(default)]
+    pub skip_major: bool,
+    #[serde(default)]
+    pub include_builtin_npm: bool,
+    #[serde(default)]
+    pub excluded_packages: Vec<String>,
+    #[serde(default)]
+    pub target_version_ids: Vec<String>,
+}
+
+fn default_auto_update_interval_minutes() -> u64 {
+    360
+}
+
+impl Default for AutoUpdateConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_minutes: default_auto_update_interval_minutes(),
+            auto_upgrade: false,
+            skip_major: false,
+            include_builtin_npm: false,
+            excluded_packages: Vec::new(),
+            target_version_ids: Vec::new(),
+        }
+    }
+}
+
+impl AutoUpdateConfig {
+    pub fn normalized(&self) -> Self {
+        let mut excluded: Vec<String> = Vec::new();
+        for raw in &self.excluded_packages {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !excluded.iter().any(|x| x == trimmed) {
+                excluded.push(trimmed.to_string());
+            }
+        }
+        let mut targets: Vec<String> = Vec::new();
+        for raw in &self.target_version_ids {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !targets.iter().any(|x| x == trimmed) {
+                targets.push(trimmed.to_string());
+            }
+        }
+        Self {
+            enabled: self.enabled,
+            interval_minutes: self.interval_minutes.clamp(5, 43_200),
+            auto_upgrade: self.auto_upgrade,
+            skip_major: self.skip_major,
+            include_builtin_npm: self.include_builtin_npm,
+            excluded_packages: excluded,
+            target_version_ids: targets,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AutoUpdateRunTrigger {
+    Scheduled,
+    Manual,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoUpdateUpgradedItem {
+    pub version_id: String,
+    pub version_label: String,
+    pub name: String,
+    pub tag: String,
+    pub from_version: String,
+    pub to_version: Option<String>,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoUpdateSkippedItem {
+    pub version_id: String,
+    pub version_label: String,
+    pub name: String,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoUpdateRunRecord {
+    pub id: String,
+    pub trigger: AutoUpdateRunTrigger,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: DateTime<Utc>,
+    pub duration_ms: u64,
+    pub checked_versions: usize,
+    pub checked_packages: usize,
+    pub outdated_found: usize,
+    pub auto_upgrade_enabled: bool,
+    pub upgraded: Vec<AutoUpdateUpgradedItem>,
+    pub failed: Vec<AutoUpdateUpgradedItem>,
+    pub skipped: Vec<AutoUpdateSkippedItem>,
+    pub error: Option<String>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoUpdateStatus {
+    pub config: AutoUpdateConfig,
+    pub running: bool,
+    pub last_run_at: Option<DateTime<Utc>>,
+    pub next_run_at: Option<DateTime<Utc>>,
+    pub last_result: Option<AutoUpdateRunRecord>,
+    pub latest_updates: Option<AllUpdatesCheckResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateInfo {
+    pub current_version: String,
+    pub has_update: bool,
+    pub latest_version: Option<String>,
+    pub notes: Option<String>,
+    pub pub_date: Option<String>,
+    pub ready_to_restart: bool,
+    #[serde(default = "default_hot_update_supported")]
+    pub hot_update_supported: bool,
+}
+
+fn default_hot_update_supported() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeInfo {
+    pub mode: String,
+    pub version: String,
+    pub auth_required: bool,
+    pub host: Option<String>,
+    pub port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,6 +623,7 @@ impl Default for AppConfig {
             default_migration_strategy: MigrationVersionStrategy::Latest,
             default_migration_mode: MigrationMode::Copy,
             theme: "system".to_string(),
+            auto_update: AutoUpdateConfig::default(),
         }
     }
 }

@@ -172,6 +172,7 @@ export type TaskKind =
   | "migratePackages"
   | "upgradePackages"
   | "checkUpdates"
+  | "autoUpdate"
   | "updateApp";
 
 export interface AppUpdateInfo {
@@ -181,6 +182,15 @@ export interface AppUpdateInfo {
   notes: string | null;
   pubDate: string | null;
   readyToRestart: boolean;
+  hotUpdateSupported?: boolean;
+}
+
+export interface RuntimeInfo {
+  mode: "desktop" | "web" | string;
+  version: string;
+  authRequired: boolean;
+  host: string | null;
+  port: number | null;
 }
 
 export type ManagerInstallerKind = "fnm" | "nvm" | "brew";
@@ -227,9 +237,68 @@ export type TaskEvent =
       migrationReport: MigrationReport | null;
       upgradeReport: UpgradeReport | null;
       updateCheckResult: AllUpdatesCheckResult | null;
+      autoUpdateRecord?: AutoUpdateRunRecord | null;
     }
   | { type: "failed"; taskId: string; error: ErrorPayload }
   | { type: "cancelled"; taskId: string };
+
+export interface AutoUpdateConfig {
+  enabled: boolean;
+  intervalMinutes: number;
+  autoUpgrade: boolean;
+  skipMajor: boolean;
+  includeBuiltinNpm: boolean;
+  excludedPackages: string[];
+  targetVersionIds: string[];
+}
+
+export type AutoUpdateRunTrigger = "scheduled" | "manual";
+
+export interface AutoUpdateUpgradedItem {
+  versionId: string;
+  versionLabel: string;
+  name: string;
+  tag: string;
+  fromVersion: string;
+  toVersion: string | null;
+  success: boolean;
+  error: string | null;
+}
+
+export interface AutoUpdateSkippedItem {
+  versionId: string;
+  versionLabel: string;
+  name: string;
+  currentVersion: string;
+  latestVersion: string | null;
+  reason: string;
+}
+
+export interface AutoUpdateRunRecord {
+  id: string;
+  trigger: AutoUpdateRunTrigger;
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  checkedVersions: number;
+  checkedPackages: number;
+  outdatedFound: number;
+  autoUpgradeEnabled: boolean;
+  upgraded: AutoUpdateUpgradedItem[];
+  failed: AutoUpdateUpgradedItem[];
+  skipped: AutoUpdateSkippedItem[];
+  error: string | null;
+  summary: string;
+}
+
+export interface AutoUpdateStatus {
+  config: AutoUpdateConfig;
+  running: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  lastResult: AutoUpdateRunRecord | null;
+  latestUpdates: AllUpdatesCheckResult | null;
+}
 
 export interface AppConfig {
   nodeMirror: string;
@@ -240,6 +309,7 @@ export interface AppConfig {
   defaultMigrationStrategy: MigrationVersionStrategy;
   defaultMigrationMode: MigrationMode;
   theme: "system" | "light" | "dark";
+  autoUpdate?: AutoUpdateConfig;
 }
 
 export interface TaskRecord extends TaskSummary {
@@ -371,4 +441,5 @@ export type PageId =
   | "install"
   | "migrate"
   | "mirrors"
+  | "autoUpdate"
   | "settings";

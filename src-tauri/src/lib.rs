@@ -1,8 +1,9 @@
 mod commands;
-mod tasks;
 mod updater;
 
 use commands::AppState;
+use nm_core::TASK_EVENT_NAME;
+use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -15,6 +16,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(AppState::new())
         .setup(|app| {
             let app_name = app.package_info().name.clone();
             std::thread::spawn(move || {
@@ -37,9 +39,33 @@ pub fn run() {
                     );
                 }
             });
+
+            // Forward broadcast TaskEvents from CoreService to Tauri frontend
+            let state = app.state::<AppState>();
+            let mut rx = state.service.tasks.subscribe();
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(event) => {
+                            let _ = app_handle.emit(TASK_EVENT_NAME, event);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                            tracing::warn!("Tauri task event bridge lagged by {skipped} events");
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+
+            // Start shared background auto-update scheduler
+            let service_for_sched = state.service.clone();
+            tauri::async_runtime::spawn(async move {
+                service_for_sched.spawn_auto_update_scheduler(false);
+            });
+
             Ok(())
         })
-        .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             commands::scan_environment,
             commands::list_packages,
@@ -63,6 +89,12 @@ pub fn run() {
             commands::upgrade_packages,
             commands::get_manager_installer_options,
             commands::install_node_manager,
+            commands::get_auto_update_status,
+            commands::update_auto_update_config,
+            commands::get_auto_update_history,
+            commands::clear_auto_update_history,
+            commands::trigger_auto_update_now,
+            commands::get_runtime_info,
             commands::get_app_version,
             commands::check_app_update,
             commands::install_app_update,

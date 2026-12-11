@@ -315,8 +315,9 @@ export function MirrorsPage() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-5 max-w-5xl">
-      {/* Header */}
+    <div className="h-full w-full overflow-y-auto">
+      <div className="p-6 space-y-5 max-w-5xl">
+        {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
@@ -440,6 +441,7 @@ export function MirrorsPage() {
         presets: NODE_MIRROR_PRESETS,
         target: "fnm",
       })}
+      </div>
     </div>
   );
 }

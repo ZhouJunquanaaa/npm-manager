@@ -78,8 +78,9 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-6 max-w-4xl">
-      <div className="flex items-center justify-between gap-4">
+    <div className="h-full w-full overflow-y-auto">
+      <div className="p-6 space-y-6 max-w-4xl">
+        <div className="flex items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             环境诊断与设置
@@ -316,7 +317,7 @@ export function SettingsPage() {
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               当前版本{" "}
               <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                v{appVersion ?? "0.1.7"}
+                v{appVersion ?? "0.1.8"}
               </span>
               {" · "}
               {runtimeInfo?.mode === "web"
@@ -490,6 +491,7 @@ export function SettingsPage() {
           <p className="text-xs text-slate-400">暂无诊断数据</p>
         )}
       </section>
+      </div>
     </div>
   );
 }

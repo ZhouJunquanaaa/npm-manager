@@ -31,7 +31,7 @@ export function AppUpdateModal() {
   const progress = updateTask?.progress ?? null;
   const readyToRestart = appUpdate.readyToRestart;
   const canHotUpdate = appUpdate.hotUpdateSupported !== false && isTauriRuntime();
-  const displayCurrent = appUpdate.currentVersion || appVersion || "0.1.7";
+  const displayCurrent = appUpdate.currentVersion || appVersion || "0.1.8";
   const displayLatest = appUpdate.latestVersion ?? "最新版";
 
   const handleCancelDownload = async () => {

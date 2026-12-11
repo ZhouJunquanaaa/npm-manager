@@ -225,8 +225,9 @@ export function AutoUpdatePage() {
   const versions = overview?.versions ?? [];
 
   return (
-    <div className="h-full overflow-y-auto p-6 space-y-6 max-w-5xl">
-      {/* Header */}
+    <div className="h-full w-full overflow-y-auto">
+      <div className="p-6 space-y-6 max-w-5xl">
+        {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
@@ -704,6 +705,7 @@ export function AutoUpdatePage() {
           </div>
         )}
       </section>
+      </div>
     </div>
   );
 }

@@ -2305,7 +2305,7 @@ dependencies = [
 
 [[package]]
 name = "nm-cli"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "axum",
  "chrono",
@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "nm-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "npm-manager-app"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "nm-core",

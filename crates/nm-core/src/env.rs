@@ -103,37 +103,67 @@ impl EnvContext {
 }
 
 pub fn current_os_name() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "macos",
-        "windows" => "windows",
-        "linux" => "linux",
-        other => other,
+    std::env::consts::OS
+}
+
+#[cfg(unix)]
+pub fn select_unix_login_shell(env_shell: Option<&str>) -> String {
+    if let Some(s) = env_shell.map(str::trim).filter(|s| !s.is_empty()) {
+        if Path::new(s).is_file() {
+            return s.to_string();
+        }
     }
+    let candidates: &[&str] = if cfg!(target_os = "macos") {
+        &["/bin/zsh", "/bin/bash", "/bin/sh"]
+    } else {
+        &["/bin/bash", "/usr/bin/bash", "/bin/zsh", "/bin/sh"]
+    };
+    for candidate in candidates {
+        if Path::new(candidate).is_file() {
+            return (*candidate).to_string();
+        }
+    }
+    "/bin/sh".to_string()
 }
 
 #[cfg(unix)]
 async fn read_unix_login_shell_env() -> Option<HashMap<String, String>> {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let shell = select_unix_login_shell(std::env::var("SHELL").ok().as_deref());
     let script = r#"printf "__NM_ENV_START__\n"; env; printf "\n__NM_ENV_END__\n""#;
 
-    let mut cmd = Command::new(&shell);
-    // Try interactive login shell first so ~/.zshrc / ~/.bashrc exports (NVM_DIR, fnm) are picked up.
-    cmd.args(["-ilc", script])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+    // Try interactive login shell first (picks up ~/.bashrc / ~/.zshrc exports), then fall back
+    // to non-interactive login shell if interactive rc hangs or fails on headless servers.
+    let flag_attempts: &[&str] = if shell.ends_with("/sh") {
+        &["-lc", "-c"]
+    } else {
+        &["-ilc", "-lc"]
+    };
 
-    let output = tokio::time::timeout(Duration::from_millis(2500), cmd.output())
-        .await
-        .ok()?
-        .ok()?;
+    for flag in flag_attempts {
+        let mut cmd = Command::new(&shell);
+        cmd.args([*flag, script])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
 
-    if !output.status.success() {
-        return None;
+        let Ok(Ok(output)) = tokio::time::timeout(Duration::from_millis(3000), cmd.output()).await
+        else {
+            continue;
+        };
+
+        if !output.status.success() {
+            continue;
+        }
+
+        let text = String::from_utf8_lossy(&output.stdout);
+        if let Some(parsed) = parse_delimited_env(&text) {
+            if !parsed.is_empty() {
+                return Some(parsed);
+            }
+        }
     }
 
-    let text = String::from_utf8_lossy(&output.stdout);
-    parse_delimited_env(&text)
+    None
 }
 
 pub fn parse_delimited_env(text: &str) -> Option<HashMap<String, String>> {
@@ -306,8 +336,17 @@ pub fn prepend_path(existing: Option<&OsStr>, bin_dir: &Path) -> OsString {
     let mut paths = vec![bin_dir.to_path_buf()];
     if let Some(ex) = existing {
         for p in std::env::split_paths(ex) {
-            if p != bin_dir && !p.as_os_str().is_empty() {
+            if p != bin_dir && !p.as_os_str().is_empty() && !paths.contains(&p) {
                 paths.push(p);
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        for fallback in ["/usr/local/bin", "/usr/bin", "/bin"] {
+            let fb = PathBuf::from(fallback);
+            if !paths.contains(&fb) && fb.is_dir() {
+                paths.push(fb);
             }
         }
     }

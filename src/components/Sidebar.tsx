@@ -46,6 +46,7 @@ export function Sidebar() {
   const checkAppUpdate = useAppStore((s) => s.checkAppUpdate);
   const setAppUpdateModalOpen = useAppStore((s) => s.setAppUpdateModalOpen);
   const restartForAppUpdate = useAppStore((s) => s.restartForAppUpdate);
+  const restartingApp = useAppStore((s) => s.restartingApp);
   const autoUpdateStatus = useAppStore((s) => s.autoUpdateStatus);
   const runtimeInfo = useAppStore((s) => s.runtimeInfo);
   const webAuthRequired = useAppStore((s) => s.webAuthRequired);
@@ -238,7 +239,7 @@ export function Sidebar() {
         <div className="flex items-center justify-between gap-2 pt-0.5">
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
-              {appVersion ? `v${appVersion}` : "v0.1.8"}
+              {appVersion ? `v${appVersion}` : "v0.1.9"}
             </span>
             {runtimeInfo?.mode === "web" && webAuthRequired && (
               <button
@@ -254,11 +255,16 @@ export function Sidebar() {
           {appUpdate?.readyToRestart ? (
             <button
               type="button"
+              disabled={restartingApp}
               onClick={() => void restartForAppUpdate()}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-60"
             >
-              <RotateCw className="w-3 h-3" />
-              重启更新
+              {restartingApp ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <RotateCw className="w-3 h-3" />
+              )}
+              {restartingApp ? "重启中" : "重启更新"}
             </button>
           ) : appUpdate?.hasUpdate ? (
             <button

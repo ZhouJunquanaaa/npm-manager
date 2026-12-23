@@ -1,4 +1,5 @@
 mod server;
+mod updater;
 
 use clap::{Args, Parser, Subcommand};
 use nm_core::auto_update::plan_auto_upgrades;

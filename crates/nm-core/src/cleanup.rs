@@ -12,6 +12,7 @@ const MANAGER_TEMP_PREFIXES: &[&str] = &[
     "npm-manager-nvm-win-",
     "npm-manager-nvm-",
     "npm-manager-brew-",
+    "npm-manager-cache-",
 ];
 
 #[derive(Debug, Clone, Default)]

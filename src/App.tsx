@@ -32,13 +32,13 @@ export function App() {
   const dismissAppUpdateBanner = useAppStore((s) => s.dismissAppUpdateBanner);
   const setAppUpdateModalOpen = useAppStore((s) => s.setAppUpdateModalOpen);
   const restartForAppUpdate = useAppStore((s) => s.restartForAppUpdate);
+  const restartingApp = useAppStore((s) => s.restartingApp);
   const tasks = useAppStore((s) => s.tasks);
 
   const runningUpdateTask = tasks.find(
     (t) => t.kind === "updateApp" && t.status === "running",
   );
-  const canHotUpdate =
-    appUpdate?.hotUpdateSupported !== false && isTauriRuntime();
+  const canHotUpdate = appUpdate?.hotUpdateSupported ?? isTauriRuntime();
 
   useEffect(() => {
     const unsub = subscribeUnauthorized(handleUnauthorized);
@@ -137,11 +137,16 @@ export function App() {
               {appUpdate.readyToRestart && canHotUpdate ? (
                 <button
                   type="button"
+                  disabled={restartingApp}
                   onClick={() => void restartForAppUpdate()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-60"
                 >
-                  <RotateCw className="w-3 h-3" />
-                  立即重启
+                  {restartingApp ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <RotateCw className="w-3 h-3" />
+                  )}
+                  {restartingApp ? "正在重启..." : "立即重启"}
                 </button>
               ) : (
                 <button

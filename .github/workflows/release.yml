@@ -203,6 +203,7 @@ jobs:
             aarch64-linux-gnu-strip "$BIN_PATH" || true
           fi
           tar -czf "cli-staging/${{ matrix.archive_name }}" -C "target/${{ matrix.rust_target }}/release" npm-manager
+          (cd cli-staging && sha256sum "${{ matrix.archive_name }}" > "${{ matrix.archive_name }}.sha256")
           ls -lh cli-staging
 
       - name: Upload CLI artifact
@@ -326,5 +327,6 @@ jobs:
             release-upload/*.AppImage
             release-upload/*.app.tar.gz
             release-upload/npm-manager-cli-*.tar.gz
+            release-upload/npm-manager-cli-*.tar.gz.sha256
             release-upload/*.sig
             release-upload/latest.json

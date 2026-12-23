@@ -94,6 +94,7 @@ interface AppStoreState {
   appVersion: string | null;
   appUpdate: AppUpdateInfo | null;
   checkingAppUpdate: boolean;
+  restartingApp: boolean;
   appUpdateError: string | null;
   appUpdateModalOpen: boolean;
   appUpdateBannerDismissed: boolean;
@@ -184,6 +185,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   appVersion: null,
   appUpdate: null,
   checkingAppUpdate: false,
+  restartingApp: false,
   appUpdateError: null,
   appUpdateModalOpen: false,
   appUpdateBannerDismissed: false,
@@ -648,16 +650,83 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   restartForAppUpdate: async () => {
+    if (get().restartingApp) return;
+
+    if (isTauriRuntime()) {
+      try {
+        await api.restartApp();
+      } catch (err) {
+        const parsed = parseError(err);
+        get().pushToast({
+          kind: "error",
+          title: "重启应用失败",
+          detail: parsed.message,
+        });
+      }
+      return;
+    }
+
+    // Web CLI mode: trigger in-place exec restart on server, then poll /api/health until the
+    // new version comes back online and reload the browser tab.
+    const previousVersion = get().appVersion;
+    const expectedVersion = get().appUpdate?.latestVersion ?? null;
+    set({ restartingApp: true });
+    get().pushToast({
+      kind: "info",
+      title: "正在重启 npm-manager 服务...",
+      detail: "服务重启完成后页面将自动刷新至新版本",
+    });
+
     try {
       await api.restartApp();
     } catch (err) {
       const parsed = parseError(err);
-      get().pushToast({
-        kind: "error",
-        title: "重启应用失败",
-        detail: parsed.message,
-      });
+      // Only abort if server explicitly rejected restart (e.g. 400/403/500),
+      // ignore transient network errors caused by the server shutting down.
+      if (parsed.code && parsed.code !== "ERROR") {
+        set({ restartingApp: false });
+        get().pushToast({
+          kind: "error",
+          title: "重启服务失败",
+          detail: parsed.message,
+        });
+        return;
+      }
     }
+
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+    // Give the old process time to close the socket and exec the new binary
+    await wait(1100);
+    let sawDisconnect = false;
+    const startedAt = Date.now();
+    const maxWaitMs = 35_000;
+
+    while (Date.now() - startedAt < maxWaitMs) {
+      try {
+        const health = await fetchWebHealth();
+        if (health.ok) {
+          const versionChanged =
+            (expectedVersion && health.version === expectedVersion) ||
+            (previousVersion && health.version !== previousVersion);
+          if (versionChanged || sawDisconnect || Date.now() - startedAt > 5000) {
+            window.location.reload();
+            return;
+          }
+        }
+      } catch {
+        sawDisconnect = true;
+      }
+      await wait(800);
+    }
+
+    set({ restartingApp: false });
+    get().pushToast({
+      kind: "info",
+      title: "等待服务重连超时",
+      detail: "新版本可能仍在启动中，请稍后手动刷新页面确认。",
+    });
   },
 
   handleTaskEvent: (event) => {

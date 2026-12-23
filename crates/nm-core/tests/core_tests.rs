@@ -1269,3 +1269,84 @@ fn test_auto_update_history_persistence_and_cap() {
     assert_eq!(loaded.len(), MAX_AUTO_UPDATE_HISTORY);
     assert_eq!(loaded[0].id, "run-0");
 }
+
+#[test]
+fn test_npm_executor_self_healing_helpers() {
+    use nm_core::npm::executor::{
+        cleanup_stale_npm_temp_dirs, extract_package_name_from_spec, is_cache_permission_error,
+        is_enotempty_error, is_transient_network_error,
+    };
+
+    assert_eq!(extract_package_name_from_spec("typescript@latest"), "typescript");
+    assert_eq!(
+        extract_package_name_from_spec("@anthropic-ai/claude-code@latest"),
+        "@anthropic-ai/claude-code"
+    );
+    assert_eq!(
+        extract_package_name_from_spec("@scope/pkg"),
+        "@scope/pkg"
+    );
+
+    assert!(is_enotempty_error("npm error code ENOTEMPTY\nnpm error syscall rename"));
+    assert!(!is_enotempty_error("npm error code E404"));
+
+    assert!(is_cache_permission_error(
+        "npm error Your cache folder contains root-owned files, due to a bug in previous versions of npm"
+    ));
+    assert!(is_cache_permission_error(
+        "npm error EACCES: permission denied, open '/home/ubuntu/.npm/_cacache/tmp/abc'"
+    ));
+    assert!(!is_cache_permission_error(
+        "npm error EACCES: permission denied, mkdir '/usr/lib/node_modules/typescript'"
+    ));
+
+    assert!(is_transient_network_error("npm error code ETIMEDOUT"));
+    assert!(is_transient_network_error("request failed, reason: socket hang up"));
+    assert!(is_transient_network_error("npm error code E503"));
+    assert!(!is_transient_network_error("npm error code E404 Not Found"));
+
+    // Test cleaning stale `.pkg-*` temp directories for both normal and scoped packages
+    let tmp = TempDir::new().unwrap();
+    let mods = tmp.path().join("node_modules");
+    let real_pkg = mods.join("typescript");
+    let stale_pkg = mods.join(".typescript-aBcDeFgH");
+    let unrelated_hidden = mods.join(".bin");
+    let real_scoped = mods.join("@scope").join("cli");
+    let stale_scoped = mods.join("@scope").join(".cli-12345678");
+
+    fs::create_dir_all(&real_pkg).unwrap();
+    fs::create_dir_all(&stale_pkg).unwrap();
+    fs::create_dir_all(&unrelated_hidden).unwrap();
+    fs::create_dir_all(&real_scoped).unwrap();
+    fs::create_dir_all(&stale_scoped).unwrap();
+
+    let removed = cleanup_stale_npm_temp_dirs(
+        &mods,
+        &[
+            "typescript@latest".to_string(),
+            "@scope/cli@next".to_string(),
+        ],
+    );
+    assert_eq!(removed.len(), 2);
+    assert!(!stale_pkg.exists());
+    assert!(!stale_scoped.exists());
+    assert!(real_pkg.exists());
+    assert!(real_scoped.exists());
+    assert!(unrelated_hidden.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_select_unix_login_shell_avoids_missing_shell() {
+    use nm_core::env::select_unix_login_shell;
+    let chosen = select_unix_login_shell(Some("/nonexistent/shell-bin"));
+    assert!(
+        std::path::Path::new(&chosen).is_file(),
+        "fallback shell {chosen} should exist on Unix"
+    );
+    let chosen_none = select_unix_login_shell(None);
+    assert!(
+        std::path::Path::new(&chosen_none).is_file(),
+        "default shell {chosen_none} should exist on Unix"
+    );
+}

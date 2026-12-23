@@ -197,7 +197,16 @@ fn resolve_system_node_layout(
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| bin_dir.to_path_buf());
-        let npm_bin = bin_dir.join("npm");
+        let npm_bin = {
+            let sibling = bin_dir.join("npm");
+            if sibling.exists() {
+                Some(sibling)
+            } else {
+                which::which_in("npm", ctx.path_var(), ".")
+                    .ok()
+                    .or_else(|| which::which("npm").ok())
+            }
+        };
         let npm_cli = install_dir
             .join("lib")
             .join("node_modules")
@@ -215,7 +224,7 @@ fn resolve_system_node_layout(
 
         (
             install_dir,
-            npm_bin.exists().then_some(npm_bin),
+            npm_bin,
             npm_cli.is_file().then_some(npm_cli),
             global_node_modules,
             is_shared,

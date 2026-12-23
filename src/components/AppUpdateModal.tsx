@@ -23,6 +23,7 @@ export function AppUpdateModal() {
   const tasks = useAppStore((s) => s.tasks);
   const startAppHotUpdate = useAppStore((s) => s.startAppHotUpdate);
   const restartForAppUpdate = useAppStore((s) => s.restartForAppUpdate);
+  const restartingApp = useAppStore((s) => s.restartingApp);
 
   if (!open || !appUpdate?.hasUpdate) return null;
 
@@ -30,8 +31,9 @@ export function AppUpdateModal() {
   const isDownloading = updateTask?.status === "running";
   const progress = updateTask?.progress ?? null;
   const readyToRestart = appUpdate.readyToRestart;
-  const canHotUpdate = appUpdate.hotUpdateSupported !== false && isTauriRuntime();
-  const displayCurrent = appUpdate.currentVersion || appVersion || "0.1.8";
+  const isDesktop = isTauriRuntime();
+  const canHotUpdate = appUpdate.hotUpdateSupported ?? isDesktop;
+  const displayCurrent = appUpdate.currentVersion || appVersion || "0.1.9";
   const displayLatest = appUpdate.latestVersion ?? "最新版";
 
   const handleCancelDownload = async () => {
@@ -55,8 +57,10 @@ export function AppUpdateModal() {
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {canHotUpdate
-                  ? "支持签名校验热更新，仅需重启应用，无需重新安装"
-                  : "Web CLI 模式检测到新版本，可从 GitHub Releases 下载替换二进制"}
+                  ? isDesktop
+                    ? "支持签名校验热更新，仅需重启应用，无需重新安装"
+                    : "支持在线下载校验与原子热替换，重启服务一遍即可完成更新"
+                  : "当前平台暂不支持一键热更新，可从 GitHub Releases 下载替换二进制"}
               </p>
             </div>
           </div>
@@ -84,7 +88,7 @@ export function AppUpdateModal() {
             </div>
             <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
               <ShieldCheck className="w-3.5 h-3.5" />
-              Ed25519 签名验证
+              {isDesktop ? "Ed25519 签名验证" : "校验并原子热替换"}
             </span>
           </div>
 
@@ -141,7 +145,10 @@ export function AppUpdateModal() {
               <div className="space-y-0.5 leading-relaxed">
                 <p className="font-semibold">热更新已应用完成</p>
                 <p>
-                  新版本 v{displayLatest} 已完成本地替换，现在只需点击下方「立即重启生效」，无需任何安装步骤。
+                  新版本 v{displayLatest} 已完成本地替换，现在只需点击下方「立即重启生效」，
+                  {isDesktop
+                    ? "无需任何安装步骤。"
+                    : "服务将原地重启并自动刷新页面。"}
                 </p>
               </div>
             </div>
@@ -180,18 +187,24 @@ export function AppUpdateModal() {
             <>
               <button
                 type="button"
+                disabled={restartingApp}
                 onClick={() => setOpen(false)}
-                className="px-3.5 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800"
+                className="px-3.5 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 disabled:opacity-50"
               >
                 稍后手动重启
               </button>
               <button
                 type="button"
+                disabled={restartingApp}
                 onClick={() => void restartForAppUpdate()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors disabled:opacity-60"
               >
-                <RotateCw className="w-3.5 h-3.5" />
-                立即重启生效
+                {restartingApp ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCw className="w-3.5 h-3.5" />
+                )}
+                {restartingApp ? "正在重启服务..." : "立即重启生效"}
               </button>
             </>
           ) : (

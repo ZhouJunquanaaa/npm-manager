@@ -1,3 +1,4 @@
+use crate::updater::{self, CliUpdaterState};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -6,21 +7,21 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream::{self, Stream, StreamExt};
 use nm_core::{
-    AppConfig, AppUpdateInfo, AutoUpdateConfig, CoreService, ErrorPayload, ManagerInstallerKind,
-    MigrationMode, MigrationRequest, MigrationVersionStrategy, MirrorTarget, NmError, RuntimeInfo,
-    TaskEvent, UpgradeTargetGroup,
+    AppConfig, AutoUpdateConfig, CoreService, ErrorPayload, ManagerInstallerKind, MigrationMode,
+    MigrationRequest, MigrationVersionStrategy, MirrorTarget, NmError, RuntimeInfo, TaskEvent,
+    TaskKind, UpgradeTargetGroup,
 };
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::convert::Infallible;
+use std::ffi::OsString;
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_stream::wrappers::BroadcastStream;
-
-const LATEST_MANIFEST_URL: &str =
-    "https://github.com/ZhouJunquanaaa/npm-manager/releases/latest/download/latest.json";
+use tokio_util::sync::CancellationToken;
 
 #[derive(RustEmbed)]
 #[folder = "../../dist"]
@@ -36,6 +37,9 @@ pub struct WebServerConfig {
 #[derive(Clone)]
 struct WebState {
     service: CoreService,
+    updater: CliUpdaterState,
+    shutdown_token: CancellationToken,
+    restart_requested: Arc<AtomicBool>,
     auth_token: Option<Arc<String>>,
     host: String,
     port: u16,
@@ -218,7 +222,7 @@ async fn events_handler(
         futures_util::future::ready(out)
     });
 
-    let combined = initial.chain(live);
+    let combined = initial.chain(live).take_until(state.shutdown_token.clone().cancelled_owned());
 
     Ok(Sse::new(combined).keep_alive(
         KeepAlive::new()
@@ -341,86 +345,6 @@ struct InstallManagerArgs {
 #[serde(rename_all = "camelCase")]
 struct UpdateAutoUpdateConfigArgs {
     config: AutoUpdateConfig,
-}
-
-async fn check_web_cli_release(service: &CoreService) -> nm_core::Result<AppUpdateInfo> {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let (ctx, _) = service.resolve_overview(false).await;
-
-    let mut builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(format!("npm-manager-cli/{current}"));
-
-    let proxy_raw = ctx
-        .var("HTTPS_PROXY")
-        .or_else(|| ctx.var("https_proxy"))
-        .or_else(|| ctx.var("ALL_PROXY"))
-        .or_else(|| ctx.var("all_proxy"))
-        .or_else(|| ctx.var("HTTP_PROXY"))
-        .or_else(|| ctx.var("http_proxy"));
-
-    if let Some(raw) = proxy_raw {
-        if let Ok(proxy) = reqwest::Proxy::all(raw) {
-            builder = builder.proxy(proxy);
-        }
-    }
-
-    let client = builder
-        .build()
-        .map_err(|e| NmError::Network(format!("初始化 HTTP 客户端失败: {e}")))?;
-
-    let resp = client
-        .get(LATEST_MANIFEST_URL)
-        .send()
-        .await
-        .map_err(|e| NmError::Network(format!("检查 GitHub Release 更新失败: {e}")))?;
-
-    if !resp.status().is_success() {
-        return Err(NmError::Network(format!(
-            "远程更新清单不可用 (HTTP {})",
-            resp.status().as_u16()
-        )));
-    }
-
-    let doc: Value = resp
-        .json()
-        .await
-        .map_err(|e| NmError::Network(format!("解析更新清单 JSON 失败: {e}")))?;
-
-    let latest_raw = doc
-        .get("version")
-        .and_then(|v| v.as_str())
-        .map(|s| s.trim().trim_start_matches(['v', 'V']).to_string())
-        .filter(|s| !s.is_empty());
-
-    let has_update = match (
-        semver::Version::parse(&current),
-        latest_raw.as_deref().and_then(|v| semver::Version::parse(v).ok()),
-    ) {
-        (Ok(cur), Some(lat)) => lat > cur,
-        _ => false,
-    };
-
-    let notes = doc
-        .get("notes")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string);
-    let pub_date = doc
-        .get("pub_date")
-        .and_then(|v| v.as_str())
-        .map(ToString::to_string);
-
-    Ok(AppUpdateInfo {
-        current_version: current,
-        has_update,
-        latest_version: if has_update { latest_raw } else { None },
-        notes: if has_update { notes } else { None },
-        pub_date: if has_update { pub_date } else { None },
-        ready_to_restart: false,
-        hot_update_supported: false,
-    })
 }
 
 async fn rpc_handler(
@@ -698,14 +622,66 @@ async fn rpc_handler(
             port: Some(state.port),
         }),
         "get_app_version" => ok_json(env!("CARGO_PKG_VERSION")),
-        "check_app_update" => match check_web_cli_release(&state.service).await {
+        "check_app_update" => match updater::check_cli_update(&state.service, &state.updater).await
+        {
             Ok(v) => ok_json(v),
             Err(e) => error_response(e),
         },
-        "install_app_update" | "restart_app" => error_response(NmError::UnsupportedOperation(
-            "Web CLI 模式不支持桌面端热更新，请从 GitHub Releases 下载最新 npm-manager 二进制替换。"
-                .to_string(),
-        )),
+        "install_app_update" => {
+            let target_label = {
+                let guard = state.updater.pending_update.lock().await;
+                guard
+                    .as_ref()
+                    .map(|u| format!("热更新 Web CLI 至 v{}", u.version))
+                    .unwrap_or_else(|| "下载并热更新 npm-manager CLI".to_string())
+            };
+            let handle = match state
+                .service
+                .tasks
+                .begin(
+                    TaskKind::UpdateApp,
+                    target_label,
+                    None,
+                    vec!["app-update".to_string()],
+                )
+                .await
+            {
+                Ok(h) => h,
+                Err(e) => return error_response(e),
+            };
+            let summary = handle.summary.clone();
+            let service = state.service.clone();
+            let updater_state = state.updater.clone();
+            tokio::spawn(async move {
+                let result =
+                    updater::download_and_install_cli_update(&service, &updater_state, &handle)
+                        .await;
+                match result {
+                    Ok(msg) => handle.finish_ok(msg, None).await,
+                    Err(err) => handle.finish_err(err).await,
+                }
+            });
+            ok_json(summary)
+        }
+        "restart_app" => {
+            #[cfg(unix)]
+            {
+                state.restart_requested.store(true, Ordering::SeqCst);
+                let token = state.shutdown_token.clone();
+                tokio::spawn(async move {
+                    // Allow HTTP 200 response to flush cleanly before closing listener and exec'ing
+                    tokio::time::sleep(Duration::from_millis(180)).await;
+                    token.cancel();
+                });
+                ok_json(json!({ "ok": true, "restarting": true }))
+            }
+            #[cfg(not(unix))]
+            {
+                error_response(NmError::UnsupportedOperation(
+                    "当前操作系统不支持服务进程原地重启，请手动重启 npm-manager 进程。".to_string(),
+                ))
+            }
+        }
         other => {
             let payload = ErrorPayload {
                 code: "UNKNOWN_COMMAND".to_string(),
@@ -803,9 +779,18 @@ fn detect_lan_ip() -> Option<String> {
     }
 }
 
-pub fn build_router(service: CoreService, config: &WebServerConfig) -> Router {
+fn build_router_with_state(
+    service: CoreService,
+    config: &WebServerConfig,
+    updater: CliUpdaterState,
+    shutdown_token: CancellationToken,
+    restart_requested: Arc<AtomicBool>,
+) -> Router {
     let state = WebState {
         service,
+        updater,
+        shutdown_token,
+        restart_requested,
         auth_token: config
             .auth_token
             .as_deref()
@@ -827,7 +812,18 @@ pub fn build_router(service: CoreService, config: &WebServerConfig) -> Router {
         .with_state(state)
 }
 
-async fn shutdown_signal() {
+#[allow(dead_code)]
+pub fn build_router(service: CoreService, config: &WebServerConfig) -> Router {
+    build_router_with_state(
+        service,
+        config,
+        CliUpdaterState::default(),
+        CancellationToken::new(),
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+async fn shutdown_signal(shutdown_token: CancellationToken) {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -845,9 +841,33 @@ async fn shutdown_signal() {
     let terminate = std::future::pending::<()>();
 
     tokio::select! {
-        _ = ctrl_c => {},
-        _ = terminate => {},
+        _ = ctrl_c => { shutdown_token.cancel(); },
+        _ = terminate => { shutdown_token.cancel(); },
+        _ = shutdown_token.cancelled() => {},
     }
+}
+
+#[cfg(unix)]
+fn exec_restart_current_process(restart_exe: &std::path::Path) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+
+    let args: Vec<OsString> = std::env::args_os()
+        .skip(1)
+        .filter(|arg| arg != "--run-now")
+        .collect();
+
+    println!(
+        "\n正在使用新版本重启服务: {} {}",
+        restart_exe.display(),
+        args.iter()
+            .map(|a| a.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+
+    let mut cmd = std::process::Command::new(restart_exe);
+    cmd.args(&args);
+    cmd.exec()
 }
 
 pub async fn run_web_server(
@@ -923,10 +943,49 @@ pub async fn run_web_server(
     println!("  按 Ctrl+C 停止服务");
     println!();
 
-    let app = build_router(service, &config);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    let updater_state = CliUpdaterState::default();
+    let shutdown_token = CancellationToken::new();
+    let restart_requested = Arc::new(AtomicBool::new(false));
+
+    let app = build_router_with_state(
+        service,
+        &config,
+        updater_state.clone(),
+        shutdown_token.clone(),
+        restart_requested.clone(),
+    );
+
+    let server_res: std::io::Result<()> = {
+        let serve_token = shutdown_token.clone();
+        let mut server_fut = std::pin::pin!(std::future::IntoFuture::into_future(
+            axum::serve(listener, app).with_graceful_shutdown(shutdown_signal(serve_token))
+        ));
+
+        tokio::select! {
+            res = &mut server_fut => res,
+            _ = async {
+                shutdown_token.cancelled().await;
+                // Ensure lingering browser keep-alive sockets cannot stall an in-place hot restart
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            } => Ok(()),
+        }
+    };
+    server_res?;
+
+    #[cfg(unix)]
+    if restart_requested.load(Ordering::SeqCst) {
+        let restart_exe = updater_state
+            .installed_exe_path
+            .lock()
+            .await
+            .clone()
+            .or_else(|| updater::resolve_current_exe_path().ok())
+            .ok_or("无法确定重启后的 npm-manager 可执行文件路径")?;
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let err = exec_restart_current_process(&restart_exe);
+        return Err(format!("原地重启新版本失败 ({}): {err}", restart_exe.display()).into());
+    }
 
     println!("\nnpm-manager Web 服务已安全退出。");
     Ok(())

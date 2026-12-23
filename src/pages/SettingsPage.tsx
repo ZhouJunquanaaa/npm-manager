@@ -11,6 +11,7 @@ import {
   Wrench,
 } from "lucide-react";
 import clsx from "clsx";
+import { isTauriRuntime } from "../api/tauri";
 import { useAppStore } from "../store/useAppStore";
 import type {
   AppConfig,
@@ -40,10 +41,12 @@ export function SettingsPage() {
   const checkAppUpdate = useAppStore((s) => s.checkAppUpdate);
   const setAppUpdateModalOpen = useAppStore((s) => s.setAppUpdateModalOpen);
   const restartForAppUpdate = useAppStore((s) => s.restartForAppUpdate);
+  const restartingApp = useAppStore((s) => s.restartingApp);
 
   const runningAppUpdate = tasks.find(
     (t) => t.kind === "updateApp" && t.status === "running",
   );
+  const canHotUpdate = appUpdate?.hotUpdateSupported ?? isTauriRuntime();
 
   const hasNoManager =
     overview !== null &&
@@ -78,10 +81,9 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto">
-      <div className="p-6 space-y-6 max-w-4xl">
-        <div className="flex items-center justify-between gap-4">
-        <div>
+    <div className="h-full w-full overflow-y-auto p-6 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
           <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             环境诊断与设置
           </h2>
@@ -94,7 +96,7 @@ export function SettingsPage() {
           type="button"
           disabled={saving}
           onClick={() => void handleSave()}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors disabled:opacity-50"
+          className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors disabled:opacity-50"
         >
           <Save className="w-3.5 h-3.5" />
           保存设置
@@ -220,7 +222,7 @@ export function SettingsPage() {
           <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
             外观主题
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {(
               [
                 ["system", "跟随系统"],
@@ -233,7 +235,7 @@ export function SettingsPage() {
                 type="button"
                 onClick={() => setDraft({ ...draft, theme: val })}
                 className={clsx(
-                  "flex-1 py-2 rounded-lg text-xs font-medium border transition-colors",
+                  "flex-1 min-w-[68px] py-2 px-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap",
                   draft.theme === val
                     ? "bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
                     : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800",
@@ -312,29 +314,38 @@ export function SettingsPage() {
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              {runtimeInfo?.mode === "web" ? "Web CLI 版本检查" : "软件版本与热更新"}
+              {runtimeInfo?.mode === "web"
+                ? "Web CLI 版本与热更新"
+                : "软件版本与热更新"}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               当前版本{" "}
               <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                v{appVersion ?? "0.1.8"}
+                v{appVersion ?? "0.1.9"}
               </span>
               {" · "}
               {runtimeInfo?.mode === "web"
-                ? `运行于 Web CLI 模式 (${runtimeInfo.host ?? "0.0.0.0"}:${runtimeInfo.port ?? 5039})`
+                ? `运行于 Web CLI 模式 (${runtimeInfo.host ?? "0.0.0.0"}:${runtimeInfo.port ?? 5039})，支持在线热更新并重启生效`
                 : "检测到新版本后将静默下载并签名校验，重启应用即可直接生效"}
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {appUpdate?.readyToRestart ? (
               <button
                 type="button"
+                disabled={restartingApp}
                 onClick={() => void restartForAppUpdate()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors disabled:opacity-60"
               >
-                <RotateCw className="w-3.5 h-3.5" />
-                立即重启生效 (v{appUpdate.latestVersion})
+                {restartingApp ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCw className="w-3.5 h-3.5" />
+                )}
+                {restartingApp
+                  ? "正在重启服务..."
+                  : `立即重启生效 (v${appUpdate.latestVersion})`}
               </button>
             ) : appUpdate?.hasUpdate ? (
               <button
@@ -349,9 +360,9 @@ export function SettingsPage() {
                 )}
                 {runningAppUpdate
                   ? "查看热更新进度"
-                  : runtimeInfo?.mode === "web"
-                    ? `查看新版本 v${appUpdate.latestVersion}`
-                    : `热更新至 v${appUpdate.latestVersion}`}
+                  : canHotUpdate
+                    ? `热更新至 v${appUpdate.latestVersion}`
+                    : `查看新版本 v${appUpdate.latestVersion}`}
               </button>
             ) : null}
 
@@ -402,7 +413,7 @@ export function SettingsPage() {
 
       {/* Diagnostics */}
       <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             自动探索诊断信息
           </h3>
@@ -451,7 +462,7 @@ export function SettingsPage() {
                   key={p.id}
                   className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-1"
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={clsx(
                         "px-2 py-0.5 rounded border text-[11px] font-medium",
@@ -491,7 +502,6 @@ export function SettingsPage() {
           <p className="text-xs text-slate-400">暂无诊断数据</p>
         )}
       </section>
-      </div>
     </div>
   );
 }

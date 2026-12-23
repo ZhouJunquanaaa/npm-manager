@@ -225,12 +225,11 @@ export function AutoUpdatePage() {
   const versions = overview?.versions ?? [];
 
   return (
-    <div className="h-full w-full overflow-y-auto">
-      <div className="p-6 space-y-6 max-w-5xl">
-        {/* Header */}
+    <div className="h-full w-full overflow-y-auto p-6 space-y-6">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
               定时检查与自动升级
             </h2>
@@ -268,7 +267,7 @@ export function AutoUpdatePage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={isRunning}
@@ -557,7 +556,7 @@ export function AutoUpdatePage() {
           <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
             排除自动升级的包（仅跳过自动升级，仍可手动升级）
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap sm:flex-nowrap gap-2">
             <input
               type="text"
               value={excludeInput}
@@ -569,13 +568,13 @@ export function AutoUpdatePage() {
                 }
               }}
               placeholder="输入包名，例如 typescript 或 @angular/cli，按回车添加"
-              className="flex-1 px-3 py-2 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              className="min-w-0 flex-1 w-full sm:w-auto px-3 py-2 rounded-lg text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
             />
             <button
               type="button"
               onClick={() => handleAddExclude()}
               disabled={!excludeInput.trim()}
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+              className="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
             >
               <Plus className="w-3.5 h-3.5" />
               添加
@@ -626,15 +625,15 @@ export function AutoUpdatePage() {
 
       {/* Linux CLI Quick Reference */}
       <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-slate-900 text-slate-100 p-4 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
-            <Terminal className="w-4 h-4" />
+            <Terminal className="w-4 h-4 shrink-0" />
             Linux 服务器 CLI 启动命令参考（对应当前配置）
           </div>
           <button
             type="button"
             onClick={() => void handleCopyCli()}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
           >
             <Copy className="w-3 h-3" />
             复制命令
@@ -652,17 +651,17 @@ export function AutoUpdatePage() {
 
       {/* Execution History */}
       <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <History className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <History className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               定时检查与自动升级历史 ({autoUpdateHistory.length})
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               保留最近 50 次执行记录，点击单条记录可展开查看升级前后版本号与跳过原因
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={loadingAutoUpdate}
@@ -705,7 +704,6 @@ export function AutoUpdatePage() {
           </div>
         )}
       </section>
-      </div>
     </div>
   );
 }

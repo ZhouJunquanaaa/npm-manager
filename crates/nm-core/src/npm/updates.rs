@@ -857,6 +857,9 @@ where
     let mut succeeded = Vec::new();
     let mut failed = Vec::new();
     let mut cancelled = false;
+    // Track (canonical global_node_modules, pkg_name) already upgraded in this run so shared
+    // global prefixes aren't redundantly reinstalled across multiple Node versions.
+    let mut upgraded_in_dir: HashMap<(std::path::PathBuf, String), Option<String>> = HashMap::new();
 
     log.system(format!(
         "开始升级 {} 个全局 npm 包（涉及 {} 个 Node 版本）...",
@@ -865,6 +868,8 @@ where
     ));
 
     'outer: for (node, pkg_targets) in targets {
+        let canon_modules = std::fs::canonicalize(&node.global_node_modules)
+            .unwrap_or_else(|_| node.global_node_modules.clone());
         for pkg_target in pkg_targets {
             if cancel.is_cancelled() {
                 cancelled = true;
@@ -908,6 +913,31 @@ where
                     }
                 };
 
+            let dir_key = (canon_modules.clone(), pkg_name.clone());
+            if let Some(prev_installed) = upgraded_in_dir.get(&dir_key) {
+                completed += 1;
+                let item = UpgradeItemResult {
+                    version_id: node.id.clone(),
+                    version_label: node.version.clone(),
+                    name: pkg_name.clone(),
+                    tag: Some(effective_tag.clone()),
+                    installed_version: prev_installed.clone(),
+                    status: MigrationItemStatus::Success,
+                    error: None,
+                };
+                succeeded.push(item.clone());
+                log.system(format!(
+                    "[{}/{}] [Node {}] {} 位于共享全局目录且已完成升级，跳过重复安装",
+                    completed, total, node.version, spec
+                ));
+                on_progress(UpgradeProgressUpdate {
+                    completed,
+                    total,
+                    current: item,
+                });
+                continue;
+            }
+
             on_progress(UpgradeProgressUpdate {
                 completed,
                 total,
@@ -944,6 +974,7 @@ where
                     completed += 1;
                     let installed_version =
                         read_installed_package_version(&node.global_node_modules, &pkg_name);
+                    upgraded_in_dir.insert(dir_key, installed_version.clone());
                     let ver_suffix = installed_version
                         .as_deref()
                         .map(|v| format!(" (v{v})"))

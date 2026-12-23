@@ -194,15 +194,15 @@ export function MirrorsPage() {
     return (
       <section className="rounded-2xl border border-slate-200/85 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 {title}
               </h3>
               {item && (
                 <span
                   className={clsx(
-                    "text-[11px] px-2 py-0.5 rounded-md font-medium border",
+                    "text-[11px] px-2 py-0.5 rounded-md font-medium border whitespace-nowrap",
                     item.detectedInstalled
                       ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/25"
                       : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700",
@@ -212,13 +212,13 @@ export function MirrorsPage() {
                 </span>
               )}
               {item?.isOfficialDefault ? (
-                <span className="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                <span className="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">
                   官方默认
                 </span>
               ) : (
                 item && (
-                  <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300 font-medium">
-                    <CheckCircle2 className="w-3 h-3" />
+                  <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-sky-500/12 text-sky-700 dark:text-sky-300 font-medium whitespace-nowrap">
+                    <CheckCircle2 className="w-3 h-3 shrink-0" />
                     镜像加速中
                   </span>
                 )
@@ -230,10 +230,10 @@ export function MirrorsPage() {
           </div>
 
           {item && (
-            <div className="text-right text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="text-left sm:text-right text-[11px] text-slate-500 dark:text-slate-400 min-w-0 max-w-full">
               <div>生效来源：{item.sourceDescription}</div>
               {item.configPath && (
-                <div className="font-mono text-[10px] text-slate-400 mt-0.5">
+                <div className="font-mono text-[10px] text-slate-400 mt-0.5 break-all">
                   {item.configPath}
                 </div>
               )}
@@ -272,7 +272,7 @@ export function MirrorsPage() {
         </div>
 
         {/* Custom URL input */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
           <input
             type="text"
             value={inputValue}
@@ -283,14 +283,14 @@ export function MirrorsPage() {
               }
             }}
             placeholder="输入自定义镜像源地址（以 https:// 开头）"
-            className="flex-1 px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/35"
+            className="min-w-0 flex-1 w-full sm:w-auto px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/35"
           />
           <button
             type="button"
             disabled={savingTarget !== null || !inputValue.trim()}
             onClick={() => void handleSetSingle(target, inputValue)}
             className={clsx(
-              "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-colors disabled:opacity-45",
+              "shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-colors disabled:opacity-45",
               isDirty
                 ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                 : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-emerald-600 hover:text-white",
@@ -315,9 +315,8 @@ export function MirrorsPage() {
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto">
-      <div className="p-6 space-y-5 max-w-5xl">
-        {/* Header */}
+    <div className="h-full w-full overflow-y-auto p-6 space-y-5">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
@@ -441,7 +440,6 @@ export function MirrorsPage() {
         presets: NODE_MIRROR_PRESETS,
         target: "fnm",
       })}
-      </div>
     </div>
   );
 }
